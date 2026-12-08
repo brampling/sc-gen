@@ -10,12 +10,13 @@
 #   ./verify.sh                       # concise, every section
 #   ./verify.sh --only metrics        # one signal type
 #   ./verify.sh --only traces,logs
+#   ./verify.sh --only module2        # README module 2: filters, transforms, typed metrics
 #   ./verify.sh -v --only metrics     # add trends and per-series detail
 #   ./verify.sh --window 15m          # measurement window for datapoint counts
 #   ./verify.sh --before 1h           # compare volume now against 1h ago
 #   ./verify.sh 1800                  # lookback in seconds for trend charts
 #
-# Sections: rules, traces, logs, metrics. Default: all.
+# Sections: rules, traces, logs, metrics, module2. Default: all.
 #
 # Environment:
 #   DASH0_API_URL    default https://api.eu-west-1.aws.dash0.com
@@ -318,6 +319,22 @@ if want('rules'):
     print()
 
 
+def attr_map(items):
+    """OTLP/JSON attribute list to a plain dict of scalar values."""
+    out = {}
+    for x in items or []:
+        v = x.get('value', {})
+        out[x.get('key')] = next(iter(v.values()), None) if v else None
+    return out
+
+
+def transformed(rec):
+    """True when a transformation rule matched the record. Dash0 sets the marker
+    when a rule's conditions match, before its statements run."""
+    v = attr_map(rec.get('attributes')).get('dash0.transformation.applied')
+    return v is True or str(v).lower() == 'true'
+
+
 # --------------------------------------------------------------- traces
 if want('traces'):
     print('=== traces ===')
@@ -368,6 +385,81 @@ if want('logs'):
     for k, v in c.most_common(10 if VERBOSE else 5):
         print(f'    {v:5d}  {k}')
     cap_warning(truncated)
+    print()
+
+
+# -------------------------------------------------------------- module 2
+if want('module2'):
+    print('=== module 2: spam filter steps, transformations, typed metrics ===')
+
+    # Transformation rules are not Kubernetes resources, so the rules section
+    # cannot list them. The ones from transformations/ are named sc-gen-*.
+    tr = api('/api/telemetry-transformation-rules')
+    if isinstance(tr, dict) and tr.get('status') == 'error':
+        print(f'  transformation rules: ERR {str(tr.get("error"))[:120]}')
+    else:
+        # Accept a bare list or a list under a key; the key is not pinned here.
+        items = tr if isinstance(tr, list) else next(
+            (v for v in tr.values() if isinstance(v, list)), [])
+        names = sorted(i.get('metadata', {}).get('name', '?') for i in items if isinstance(i, dict))
+        ours = [n for n in names if n.startswith('sc-gen-')]
+        print(f'  transformation rules in the org: {len(names)}, from this repo: {len(ours)}')
+        for n in ours:
+            print(f'    {n}')
+
+    records, truncated = walk_records('/api/logs', 'resourceLogs', 'scopeLogs',
+                                      'logRecords', log_ident, WINDOW)
+    email = collections.Counter()
+    stock = 0
+    for lr in records:
+        body = lr.get('body', {}).get('stringValue', '')
+        if '"stock level"' in body:
+            stock += 1
+        if 'customer_email' not in body:
+            continue
+        masked = '"customer_email":"*****@' in body
+        email[('masked' if masked else 'NOT masked',
+               'marked' if transformed(lr) else 'unmarked')] += 1
+    print(f'  checkout logs carrying customer_email in the last {WINDOW}:')
+    if not email:
+        print('    none')
+    for (m, t), v in sorted(email.items()):
+        print(f'    {v:5d}  {m}, dash0.transformation.applied {t}')
+    print(f'  stored "stock level" logs in the last {WINDOW}: {stock}'
+          '  (0 once drop-stock-level-logs is in force)')
+    cap_warning(truncated)
+
+    spans, truncated = walk_records('/api/spans', 'resourceSpans', 'scopeSpans',
+                                    'spans', span_ident, WINDOW)
+    search = collections.Counter()
+    for sp in spans:
+        a = attr_map(sp.get('attributes'))
+        target = str(a.get('http.target') or a.get('url.path') or '')
+        query = str(a.get('url.query') or '')
+        if not target.startswith('/search'):
+            continue
+        masked = 'q=*****' in target or 'q=*****' in query
+        tagged = str(a.get('sc_gen.query_masked')).lower() == 'true'
+        search[('masked' if masked else 'NOT masked',
+                'tagged' if tagged else 'untagged',
+                'marked' if transformed(sp) else 'unmarked')] += 1
+    print(f'  stored /search spans in the last {WINDOW}:')
+    if not search:
+        print('    none (the sampling rules in 12 keep few of them)')
+    for (m, t, k), v in sorted(search.items()):
+        print(f'    {v:5d}  {m}, sc_gen.query_masked {t}, dash0.transformation.applied {k}')
+    cap_warning(truncated)
+
+    # Names come from manifests/22-signal-to-metrics-typed.yaml.
+    print('  typed signal-to-metrics outputs:')
+    for suffix, kind, query in (
+            ('checkout.revenue', 'sum', 'sum(rate({{otel_metric_name="{n}"}}[5m])) * 60'),
+            ('inventory.stock_level', 'gauge', 'avg(last_over_time({{otel_metric_name="{n}"}}[5m]))'),
+            ('checkout.cart_items', 'exp histogram', 'count({{otel_metric_name="{n}"}})')):
+        name = f'{METRIC_PREFIX}.{suffix}'
+        v = scalar(query.format(n=name))
+        unit = {'sum': 'per minute', 'gauge': 'latest, averaged', 'exp histogram': 'series'}[kind]
+        print(f'    {name:34} {kind:13} {fmt(v, ".1f"):>9}  ({unit})')
     print()
 
 

@@ -8,6 +8,10 @@
 # what lets Dash0 draw a checkout-service -> inventory-service edge in the
 # service map.
 #
+# It also logs one "stock level" line per call, with a stock_level field that
+# falls from 1000 and refills below 100. Module 2 of the README turns that into
+# a gauge and drops the lines in the post-filter step.
+#
 # Numbered 03, straight after checkout-service, because the two are one request
 # path. There is no ordering requirement between them: checkout-service retries
 # per request, so whichever comes up second just ends the brief window where
@@ -36,17 +40,31 @@ data:
       return new Promise((resolve) => setTimeout(resolve, ms));
     }
 
+    // A warehouse stock level for the gauge signal-to-metrics rule in module 2
+    // of the README. Every /inventory call reserves one unit, and the stock is
+    // refilled when it runs low, so the gauge draws a sawtooth: about 15
+    // minutes down at the default 1 checkout per second, then a jump back up.
+    const STOCK_FULL = 1000;
+    const STOCK_REFILL_BELOW = 100;
+    let stockLevel = STOCK_FULL;
+
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url, `http://${req.headers.host}`);
       const path = url.pathname;
 
       try {
         if (path === '/inventory') {
-          // Deliberately silent. This handler used to live in
-          // checkout-service and logged nothing, and keeping it that way means
-          // moving it here changes no log volume -- so the spam-filter step
-          // still measures exactly what it measured before.
           await sleep(20 + Math.random() * 40);
+          stockLevel -= 1;
+          if (stockLevel < STOCK_REFILL_BELOW) stockLevel = STOCK_FULL;
+          // One log line per call. The gauge rule reads stock_level from the
+          // body with OTTL, and the post-filter example in module 2 drops
+          // these lines in Dash0 after the gauge has been derived from them.
+          log('info', 'stock level', {
+            endpoint: '/inventory',
+            sku: url.searchParams.get('sku'),
+            stock_level: stockLevel,
+          });
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ sku: url.searchParams.get('sku'), inStock: true }));
           return;

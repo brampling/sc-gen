@@ -49,6 +49,25 @@ data:
     const SKUS = ['sku-1001', 'sku-1002', 'sku-1003', 'sku-1004'];
     const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
+    // The order fields used by module 2 of the README. They are written into
+    // the JSON log line, and nowhere else, on purpose:
+    //
+    // - customer_email is fake (the example.test domain is reserved and never
+    //   resolves) and is the target of the masking transformation.
+    // - order_total and cart_items are numbers for the typed signal-to-metrics
+    //   rules. Those rules run on the Edge collector, which receives the log
+    //   line as a plain string body, so they read the values with OTTL
+    //   (ParseJSON(body)) rather than from log record attributes.
+    function order() {
+      const cartItems = 1 + Math.floor(Math.random() * 8);
+      const orderTotal = Math.round(cartItems * (5 + Math.random() * 45) * 100) / 100;
+      return {
+        customer_email: `user${1000 + Math.floor(Math.random() * 9000)}@example.test`,
+        cart_items: cartItems,
+        order_total: orderTotal,
+      };
+    }
+
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url, `http://${req.headers.host}`);
       const path = url.pathname;
@@ -64,19 +83,22 @@ data:
 
         if (path === '/checkout') {
           const sku = pick(SKUS);
+          const o = order();
           await callInventory(sku);
           await sleep(30 + Math.random() * 120);
 
           // ~12% of checkouts fail, giving the error-based sampling rule
           // something to keep and the RED metrics a non-zero error rate.
           if (Math.random() < 0.12) {
-            log('error', 'checkout failed: payment declined', { endpoint: '/checkout', sku });
+            log('error', 'checkout failed: payment declined', {
+              endpoint: '/checkout', sku, customer_email: o.customer_email,
+            });
             res.writeHead(500, { 'content-type': 'application/json' });
             res.end('{"error":"payment_declined"}');
             return;
           }
 
-          log('info', 'checkout completed', { endpoint: '/checkout', sku });
+          log('info', 'checkout completed', { endpoint: '/checkout', sku, ...o });
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ orderId: `ord-${Math.floor(Math.random() * 1e6)}`, sku }));
           return;

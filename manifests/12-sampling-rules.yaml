@@ -1,6 +1,8 @@
-# Tail-sampling rules. With Signal Control enabled and no rules present, no
-# traces are retained -- rules define what gets kept. These three exercise the
-# distinct condition kinds: error, and(ottl + probabilistic), and a rate limit.
+# Tail-sampling rules. With no sampling rules present, every trace is kept.
+# Once the first enabled rule exists, tail sampling turns on and traces that
+# match no rule are dropped, so rules define what gets kept. These three
+# exercise the distinct condition kinds: error, and(ottl + probabilistic), and
+# a rate limit.
 ---
 # 1. Keep every failing trace. ~12% of /checkout requests return HTTP 500.
 apiVersion: operator.dash0.com/v1alpha1
