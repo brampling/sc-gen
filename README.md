@@ -1,7 +1,7 @@
-# sc-gen: a Dash0 Signal Control test bed
+# sc-gen: a Dash0 SignalControl test bed
 
 A small, self-contained Kubernetes workload that generates telemetry shaped to
-exercise Dash0 Signal Control: spam filters, tail-sampling rules,
+exercise Dash0 SignalControl: spam filters, tail-sampling rules,
 signal-to-metrics and time series aggregation, then the pre-filter and
 post-filter steps, transformation rules and typed signal-to-metrics outputs.
 
@@ -23,14 +23,14 @@ Control change before you point it at real traffic.
 >
 > This repo targets operator **`0.164.0`**, and the install command below pins
 > it. Module 2 uses typed signal-to-metrics outputs, which need operator
-> `0.159.0` or later and Signal Control `1.6.0` or later on the Edge.
+> `0.159.0` or later and SignalControl `1.6.0` or later on the Edge.
 
 ### Versions this repo is tested with
 
 | Tool | Version | Notes |
 | --- | --- | --- |
 | Dash0 operator Helm chart | `0.164.0` | pinned with `--version` in step 3 |
-| Signal Control collector and Edge Proxy | `1.6.1` | pinned by the chart, not set by you |
+| SignalControl collector and Edge Proxy | `1.6.1` | pinned by the chart, not set by you |
 | k3d | `v5.9.0` | only for the local cluster in step 0 |
 | k3s (node image) | `rancher/k3s:v1.35.5-k3s1` | Kubernetes `v1.35.5` |
 | kubectl | `v1.35.5` | any version within one minor of the cluster works |
@@ -41,19 +41,19 @@ Control change before you point it at real traffic.
 A newer operator usually works, but the README describes `0.164.0`. Check the
 operator's release notes before you change the pin.
 
-Enabling Signal Control takes **two** steps, and it is easy to do only the first
+Enabling SignalControl takes **two** steps, and it is easy to do only the first
 and wonder why no rule ever fires:
 
 1. A **Helm value** at install time, `operator.signalControl.enabled=true`, which
-   permits Signal Control. It defaults to `false`. On its own it deploys
-   nothing: the operator's own pods come up and no Signal Control component
+   permits SignalControl. It defaults to `false`. On its own it deploys
+   nothing: the operator's own pods come up and no SignalControl component
    appears.
 2. A **cluster-scoped `Dash0SignalControl` resource**, which is what actually
-   makes the operator deploy the Edge Proxy and the Signal Control collector and
+   makes the operator deploy the Edge Proxy and the SignalControl collector and
    wire their processors into the pipeline.
 
 Already have the operator running? Skip to
-[step 4](#4-enable-the-signal-control-pipeline) and check
+[step 4](#4-enable-the-signalcontrol-pipeline) and check
 `helm get values dash0-operator -n dash0-system` for
 `signalControl.enabled: true`, and `helm list -n dash0-system` for chart
 `dash0-operator-0.164.0`.
@@ -106,7 +106,7 @@ kubectl create secret generic dash0-authorization-secret \
   --from-literal=token="$DASH0_AUTH_TOKEN"
 ```
 
-### 3. Install the operator with Signal Control enabled
+### 3. Install the operator with SignalControl enabled
 
 ```bash
 helm repo add dash0-operator https://dash0hq.github.io/dash0-operator
@@ -132,7 +132,7 @@ kubectl -n dash0-system rollout status deploy/dash0-operator-controller
 kubectl get pods -n dash0-system
 ```
 
-At this point you should see three things and **no Signal Control components
+At this point you should see three things and **no SignalControl components
 yet**:
 
 ```
@@ -142,20 +142,20 @@ dash0-operator-opentelemetry-collector-agent-daemonset-... 3/3  Running
 ```
 
 > [!IMPORTANT]
-> `signalControl.enabled=true` only *permits* Signal Control. It does not deploy
+> `signalControl.enabled=true` only *permits* SignalControl. It does not deploy
 > anything by itself, so `deploy/dash0-operator-edge-proxy` does not exist yet
 > and `rollout status` on it returns `NotFound`. That is expected here: the
 > components arrive in step 4. If you are looking for them now, you are one step
 > early.
 
 > [!NOTE]
-> The Signal Control collector and Edge Proxy are versioned **independently** of
+> The SignalControl collector and Edge Proxy are versioned **independently** of
 > the operator, so their image tags do not track the chart's `appVersion`. On
 > chart `0.164.0` they are `1.6.1`, not `0.164.0`. The chart pins a matched
 > pair, and the two speak a rules broadcast protocol to each other, so take the
-> chart's versions. If you need a newer Signal Control, upgrade the chart.
+> chart's versions. If you need a newer SignalControl, upgrade the chart.
 
-### 4. Enable the Signal Control pipeline
+### 4. Enable the SignalControl pipeline
 
 A `Dash0SignalControl` resource is what makes the operator deploy the Signal
 Control components and wire their processors into the collector pipeline. It is
@@ -199,7 +199,7 @@ kubectl get pods -n dash0-system
 ```
 
 The `get pods` is the point of running this as two steps. Compare the full
-list against [the one from step 3](#3-install-the-operator-with-signal-control-enabled):
+list against [the one from step 3](#3-install-the-operator-with-signalcontrol-enabled):
 the three operator workloads are unchanged, and everything marked below is new
 since applying the resource above.
 
@@ -227,7 +227,7 @@ Nothing downstream works until both Deployments are running.
 
 > [!WARNING]
 > Rolling these two pods clears the tail-sampling reservoir, the trace decision
-> cache, and every in-memory Signal Control counter. Do it before you start a
+> cache, and every in-memory SignalControl counter. Do it before you start a
 > measurement, never in the middle of one. A Helm upgrade that touches them
 > counts.
 
@@ -264,15 +264,15 @@ cluster with step 4 applied but no application workload at all, this reported
 `0.41` spans/s through `component="filter"`.
 
 > [!NOTE]
-> With Signal Control on and no sampling rules, traces keep flowing. Measured
+> With SignalControl on and no sampling rules, traces keep flowing. Measured
 > at 95% retention on a fresh cluster, the shortfall being spans still in
-> flight at the window edges. Enabling Signal Control does not itself reduce
+> flight at the window edges. Enabling SignalControl does not itself reduce
 > anything. The rules do, so step 2 below is a genuine unfiltered baseline.
 
 ## Quick start
 
 This brings the whole test bed up, rules included, in one go. If you are
-demonstrating Signal Control to someone, use
+demonstrating SignalControl to someone, use
 [Guided rollout](#guided-rollout-adding-the-rules-one-step-at-a-time) instead:
 it starts with no rules so each one is visible as you add it.
 
@@ -332,9 +332,9 @@ and the control panel; `10` through `13` are the rules for module 1 (steps 1 to
 in `00-07` depends on a rule existing.
 
 Keep the **SignalControl pipeline** open in Dash0 next to the control panel. It
-shows each signal type flowing through the spam filter, transform, conversion,
-sampling and aggregation stages with the volume at each one, and every step
-below says which stage to look at.
+shows each signal type flowing through the **Pre-filter**, **Transform**,
+**Convert**, **Post-filter**, **Aggregate** and **Sample** stages with the
+volume at each one, and every step below says which stage to look at.
 
 The rules are numbered in the order the **collector** applies them, not in the
 order the Dash0 UI lists them: the spam filter (`10`) drops signals outright, so
@@ -358,7 +358,7 @@ in the steps after it, and the demo builds instead of doubling back.
 > `.status.synchronizationStatus` going to `successful` only tells you the
 > *first* hop finished. It is not a signal that the rule is in force.
 
-### Step 1: the operator and Signal Control, no manifests
+### Step 1: the operator and SignalControl, no manifests
 
 Work through
 [Requirement: the Dash0 operator with the SignalControl Edge collector enabled](#requirement-the-dash0-operator-with-the-signalcontrol-edge-collector-enabled)
@@ -366,7 +366,7 @@ above, steps 1 to 5, using the new org's endpoints and token, plus step 0 if
 you need a local cluster. A brand-new cluster needs every one of them.
 
 When install step 5 reports `"status":"True","reason":"ReconcileFinished"`, the
-Signal Control pods are up, and its edge-throughput check returns a non-zero
+SignalControl pods are up, and its edge-throughput check returns a non-zero
 rate, you have a cluster producing no *application* telemetry yet, with Signal
 Control armed and no rules. That is the starting line.
 
@@ -405,7 +405,7 @@ the same from the backend:
 **What to point out.** `rules synced to the backend` is empty, and stored spans
 match RED metrics almost exactly, measured at 95%, the gap being spans in
 flight at the window edges. This is the unfiltered baseline every later step is
-measured against: Signal Control is on, and it is doing nothing yet, because you
+measured against: SignalControl is on, and it is doing nothing yet, because you
 have given it no rules. Note the cost, too. Every `/health` span and every
 healthcheck log is being stored, which is what the next step removes.
 
@@ -471,7 +471,7 @@ parent-child spans. Nothing declares the topology.
 >
 > You may not notice, because the backend correlates stored logs back to their
 > pod and the UI then *shows* the right service. But that happens downstream of
-> Signal Control, so a rule sees the unidentified resource. The visible symptom
+> SignalControl, so a rule sees the unidentified resource. The visible symptom
 > is a signal-to-metrics rule over logs: it has no `service.name` to keep, so
 > its output metric is attributed to `service.name="signal-to-metrics"` while
 > the equivalent rule over spans is attributed to the workload. Every workload
@@ -490,7 +490,7 @@ Two things are worth knowing about the limits of this:
   to infer. The shared `service.namespace` is what ties it to the other two.
 - **The load generator is invisible on purpose.** It is labelled
   `dash0.com/enable: "false"`, so it is uninstrumented and produces no spans of
-  its own. That keeps the span volume reaching Signal Control equal to what
+  its own. That keeps the span volume reaching SignalControl equal to what
   checkout-service and inventory-service generate, which is what makes the
   before-and-after numbers in the later steps clean. Remove the label and you
   gain a third node with an inbound edge, at the cost of every rule in steps 3
@@ -588,7 +588,7 @@ kubectl -n dash0-system get cm dash0-operator-signal-control-collector-cm \
 
 #### First: RED metrics you get for free
 
-Before applying a rule, it is worth being clear that Signal Control is *already*
+Before applying a rule, it is worth being clear that SignalControl is *already*
 deriving metrics from spans, with no rule at all. The `dash0redmetrics` connector
 turns every span into a duration histogram called `dash0.spans.red`, and that
 synthetic metric is what **every RED number in the Dash0 app** is read from: the
@@ -671,7 +671,7 @@ span RED refuses and a label RED cannot carry. There is deliberately no RED
 series to compare it to; that is the point. `sc_test.checkout.failures` counts
 log records, which RED never looks at.
 
-**In the pipeline.** The conversion stage for Spans and for Logs lists both
+**In the pipeline.** The **Convert** stage for Spans and for Logs lists both
 rules.
 
 **Write the numbers down before moving on.** Both metrics, and the RED series,
@@ -716,8 +716,8 @@ First, traces come back selectively. Every `GET /checkout [500]` is retained by
 `GET /orders/:id` appears only at the 1% baseline. Each rule shows on its signal
 row in the panel, tagged `keep`.
 
-**In the pipeline.** The sampling stage for Spans lists the four rules, and
-the volume after it falls while the conversion stage before it does not move.
+**In the pipeline.** The **Sample** stage for Spans lists the four rules, and
+the volume after it falls while the **Convert** stage before it does not move.
 
 Second, compare the metrics section against the numbers you noted in step 4.
 Stored traces have collapsed, while `sc_test.dependency.duration`,
@@ -725,7 +725,7 @@ Stored traces have collapsed, while `sc_test.dependency.duration`,
 rate**. They are counting every signal the spam filter passed, whatever the
 sampler then decided, because they were derived on a branch the sampler never
 touches. Run it twice a minute apart if you want the rate rather than the
-totals. That is the whole argument for Signal Control: sample as hard as the
+totals. That is the whole argument for SignalControl: sample as hard as the
 budget demands and keep the numbers anyway.
 
 Note the qualifier. These metrics see 100% of what reaches the connectors, which
@@ -781,11 +781,11 @@ keep their metrics. Raise `catchall` to `1`, wait, and re-run: it takes both
 over and the other two go quiet. That is the whole model: matching is not
 winning.
 
-**In the pipeline.** The aggregation stage for Metrics lists the three rules,
+**In the pipeline.** The **Aggregate** stage for Metrics lists the three rules,
 in priority order.
 
 > [!NOTE]
-> **Every** Signal Control rule lives in the org, this one included. The
+> **Every** SignalControl rule lives in the org, this one included. The
 > operator does not evaluate the CRs in your cluster: it syncs each one to the
 > Dash0 API and the rule then applies org-wide within its dataset. The
 > `.status.synchronizationStatus` field on a CR is reporting exactly that push.
@@ -796,7 +796,7 @@ in priority order.
 
 ## Module 2: filter steps, transformations and typed metrics
 
-Steps 7 to 9 add three newer Signal Control features on top of module 1. They
+Steps 7 to 9 add three newer SignalControl features on top of module 1. They
 follow the order Dash0 runs them in for each signal: the spam filter pre-filter
 step, then transformations, then conversion to metrics, then the spam filter
 post-filter step. Module 1 can stay in place; every number below is read
@@ -844,15 +844,19 @@ Wait up to 5 minutes, then:
 ./verify.sh --only logs,module2
 ```
 
-**In the pipeline.** Logs and Spans each show a **Pre-filter** and a
-**Post-filter** node with the volume through each step. Open the **Spam
-filter** stage for Logs and switch **Filter step** between **Pre-filter** and
-**Post-filter**: `drop-stock-level-logs` carries a **post** label, because the
-`stock level` lines reached Dash0 and were dropped only after processing.
+**In the pipeline.** Open the **Spam filter** stage for Logs and find the
+`drop-stock-level-logs` row. It carries a **post** label, and its **Dropped**
+count grows, because the `stock level` lines reached Dash0 and were dropped
+only after processing. Switch **Filter step** to **Post-filter** to see the
+drops for that step alone. Read the rule's row rather than the **Pre-filter**
+and **Post-filter** node volumes: all of this lab's telemetry comes through the
+Edge collector, which has already counted it, so those node volumes may not
+show a drop that Dash0 makes on it.
 
-**What to point out.** The stock level lines stop reaching storage, but they
-were not dropped early. They crossed the network, Dash0 processed them, and any
-signal-to-metrics rule counted them first. Step 9 builds a gauge from exactly
+**What to point out.** Count the stored logs with `./verify.sh --only module2`:
+the `stock level` lines stop reaching storage. They were not dropped early.
+They crossed the network, Dash0 processed them, and any signal-to-metrics rule
+counted them first. Step 9 builds a gauge from exactly
 these lines to prove it. To keep data out of your metrics, write the rule
 against the attributes your services send, so it matches in the pre-filter
 step.
@@ -869,9 +873,9 @@ step.
 
 A transformation rule changes telemetry as Dash0 ingests it, before storage. It
 runs after the pre-filter step and before conversion to metrics, and it can
-only read attributes that exist at that point. Transformation rules run in
-Dash0, including on telemetry the Edge collector forwards; Edge collectors do
-not run them themselves.
+only read attributes that exist at that point. On the operator version this lab
+pins, Edge collectors don't run transformation rules themselves yet. Dash0 runs
+them, also on telemetry the Edge collector forwards.
 
 Build the first rule in the UI, because the editor previews the result on real
 records before you save:
@@ -885,25 +889,40 @@ records before you save:
 3. Set the condition to checkout-service log records whose body contains
    `customer_email`.
 4. In **Input sample data**, choose **From your telemetry** and step to a
-   `checkout completed` record.
-5. Add a **Custom (OTTL)** transformation that masks the local part of the
-   address in the body:
+   `checkout completed` record. The sample shows a `customer_email` attribute
+   with a crossed-out eye icon. Hover it: **Transform rules can't read this
+   attribute**. Dash0 parses that attribute out of the JSON line after
+   transformation rules run, which is why this rule has to mask the body
+   instead.
+5. In the body value, select the local part of the address, such as
+   `user1234`, and click **Mask**. The editor adds a Mask step on
+   `otel.log.body` and fills its **Pattern** from the whole body: the text
+   before your selection, then `<masked_1>`, then the text after it. That
+   pattern matches only this one record, because the SKU, totals and timestamp
+   differ on every line. Trim it to the part around the address:
 
    ```
-   replace_pattern(body, "(\"customer_email\":\")(?P<local>[^@\"]+)(@)", "$1*****$3")
+   "customer_email":"<masked_1>@
    ```
 
-   The **Output** panel shows `"customer_email":"*****@example.test"`. The
-   address is masked in the body, not in a `customer_email` attribute, because
-   that attribute does not exist yet when transformation rules run: Dash0 parses
-   the JSON line later, from the masked body.
+   Keep the parameter type the editor guessed from your selection, **Word**.
+   It covers the letters and digits of the local part and stops at the `@`.
+   (You can also start empty: click **+ Transformation**, choose **Mask**,
+   pick `otel.log.body`, and type the pattern.)
+
+   The **Output** panel shows `"customer_email":"*****@example.test"`. Step
+   through a few records with **Next**, including a `checkout failed` one, to
+   see that the trimmed pattern matches them all.
 6. Click **Save**.
 
 Then turn it into code. In the rule list, open the row menu and choose
 **Download YAML**. Compare the download with
 [transformations/mask-customer-email.yaml](transformations/mask-customer-email.yaml):
-it is the same rule, trimmed to the fields you write yourself. Delete the rule
-you built in the UI, then apply all three rules in `transformations/` with the
+it is the same rule, trimmed to the fields you write yourself, and its
+`replace_pattern` statement is exactly what the Mask step wrote. The two rules
+in `transformations/` that use Mask steps are written the same way, so after
+you apply them they still show as Mask steps in the read-only view. Delete the
+rule you built in the UI, then apply all three rules in `transformations/` with the
 [Dash0 CLI](https://github.com/dash0hq/dash0-cli) `v1.25.0` or later:
 
 ```bash
@@ -917,8 +936,8 @@ dash0 telemetry-transformation-rules list \
 
 | Rule | Signal | Priority | Does |
 | --- | --- | --- | --- |
-| `sc-gen-mask-customer-email` | logs | `0`, Highest | masks the email in the checkout log body |
-| `sc-gen-mask-search-query` | spans | `200`, Medium | masks `q=` in `http.target` and `http.url` on `GET /search` |
+| `sc-gen-mask-customer-email` | logs | `0`, Highest | the Mask step you built above |
+| `sc-gen-mask-search-query` | spans | `200`, Medium | two Mask steps, pattern `q=<masked_1>` typed **Text without spaces**, on `http.target` and `http.url` of `GET /search` spans |
 | `sc-gen-tag-masked-search` | spans | `400`, Lowest | Custom OTTL: sets `sc_gen.query_masked=true` on spans whose query is already masked |
 
 Wait up to 5 minutes, then:
@@ -933,9 +952,9 @@ rules grouped by priority.
 **What to point out.** Two things.
 
 First, every stored checkout log shows `*****@example.test`, both in the body
-and in the `customer_email` attribute Dash0 parses from it. Changed records
-carry `dash0.transformation.applied=true`, so you can filter for exactly what a
-rule touched.
+and in the `customer_email` attribute Dash0 parses from it. Records a rule
+matched carry `dash0.transformation.applied=true`, so you can filter for what
+the rules selected.
 
 Second, priorities are an order, not a weight. `sc-gen-tag-masked-search` runs
 at Lowest, after the Medium rule has masked the query, so its condition matches
@@ -953,7 +972,7 @@ with the same priority run in order of `metadata.name`.
 Module 1's rules produce the default shapes: a duration histogram from spans
 and a counter from logs. A rule can also set `output.type` to `sum`, `gauge`
 or `exponential-histogram`, with an OTTL `value` expression that says which
-number to record. That needs operator `0.159.0` or later and Signal Control
+number to record. That needs operator `0.159.0` or later and SignalControl
 `1.6.0` or later on the Edge, both covered by the versions this repo pins.
 
 | Rule | Output | Type | Value |
@@ -984,7 +1003,7 @@ last_over_time({otel_metric_name="sc_test.inventory.stock_level"}[5m])
 histogram_quantile(0.9, sum(rate({otel_metric_name="sc_test.checkout.cart_items"}[5m])))
 ```
 
-**In the pipeline.** The conversion stage for Logs lists the three new rules
+**In the pipeline.** The **Convert** stage for Logs lists the three new rules
 next to `checkout-failures` from `11`.
 
 **What to point out.** The stock level gauge falls from 1000 as `/inventory`
@@ -1076,7 +1095,7 @@ because they live only in Dash0.
   dependency-free Node generator that drives one loop per stream and reports
   what it actually sent on `GET /stats`. Labelled `dash0.com/enable: "false"`
   so the operator leaves it uninstrumented: only checkout-service spans reach
-  Signal Control, and the generator's own stats endpoint produces no telemetry.
+  SignalControl, and the generator's own stats endpoint produces no telemetry.
 - **[manifests/06-metric-emitter.yaml](manifests/06-metric-emitter.yaml).**
   Emits synthetic OTLP metrics every 10 seconds, for experimenting with time
   series aggregation. Ships a gauge and a monotonic sum, each with 18 series:
@@ -1135,7 +1154,7 @@ It gives you two things:
   - its OTLP **signal type** as a badge: `traces`, `logs`, or `metrics`
   - the **attributes** it carries, with an example value, behind an expander
   - the observed rate against the configured one
-  - the Signal Control rules that target it, tagged `drop`, `keep`, `metric`, or `aggregate`,
+  - the SignalControl rules that target it, tagged `drop`, `keep`, `metric`, or `aggregate`,
     with an out-of-sync rule flagged inline
 
 For metric signals the attribute table also gives the PromQL label name, since
@@ -1172,7 +1191,7 @@ written against it never matches.
 It talks to the Kubernetes API with its own ServiceAccount. The Role is
 namespaced and deliberately narrow: `get` and `patch` on the two named
 Deployments' `scale` subresource, `get` on the two named ConfigMaps, `list` on
-pods, and `list` on the four Signal Control rule kinds. Patching `scale` rather
+pods, and `list` on the four SignalControl rule kinds. Patching `scale` rather
 than the Deployment means the panel cannot change an image, a command, or
 anything else about a pod. Nothing in the panel edits a rule.
 

@@ -329,7 +329,8 @@ def attr_map(items):
 
 
 def transformed(rec):
-    """True when Dash0 marked the record as changed by a transformation rule."""
+    """True when a transformation rule matched the record. Dash0 sets the marker
+    when a rule's conditions match, before its statements run."""
     v = attr_map(rec.get('attributes')).get('dash0.transformation.applied')
     return v is True or str(v).lower() == 'true'
 
