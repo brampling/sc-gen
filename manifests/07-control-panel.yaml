@@ -49,7 +49,7 @@ rules:
   # Read-only. The panel never edits a rule; it only shows which rule targets
   # which signal.
   - apiGroups: ["operator.dash0.com"]
-    resources: ["dash0spamfilters", "dash0samplingrules", "dash0signaltometrics"]
+    resources: ["dash0spamfilters", "dash0samplingrules", "dash0signaltometrics", "dash0timeseriesaggregations"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -172,7 +172,10 @@ data:
     // panel describes rules, it does not evaluate OTTL.
 
     function describeFilters(filters) {
-      return (filters || []).map((f) => `${f.key} ${f.operator} ${JSON.stringify(f.value)}`).join(' AND ');
+      // is_set and is_not_set take no value.
+      return (filters || [])
+        .map((f) => [f.key, f.operator, f.value === undefined ? '' : JSON.stringify(f.value)].join(' ').trim())
+        .join(' AND ');
     }
 
     function describeConditions(c) {
@@ -219,6 +222,15 @@ data:
           detail: `${(spec.output && spec.output.name) || '?'} from ${match.signal || '?'} where ${describeFilters(match.filters)}`,
         };
       }
+      if (kind === 'Dash0TimeSeriesAggregation') {
+        const m = (spec.match && spec.match.metricNameMatcher) || {};
+        const interval = spec.sample && spec.sample.interval;
+        return {
+          effect: spec.enabled === false ? 'disabled' : 'aggregate',
+          signalTypes: ['metrics'],
+          detail: `metrics where name ${m.operator || '?'} ${JSON.stringify(m.value ?? m.values)}, priority ${spec.priority ?? '?'}${interval ? `, every ${interval}` : ''}`,
+        };
+      }
       return { effect: 'unknown', signalTypes: [], detail: '' };
     }
 
@@ -227,6 +239,9 @@ data:
         ['dash0spamfilters', 'Dash0SpamFilter'],
         ['dash0samplingrules', 'Dash0SamplingRule'],
         ['dash0signaltometrics', 'Dash0SignalToMetrics'],
+        // Needs operator 0.155.0 or later. On older operators the list call
+        // fails and the panel reports the missing CRD like any other.
+        ['dash0timeseriesaggregations', 'Dash0TimeSeriesAggregation'],
       ];
       const out = [];
       for (const [plural, kind] of kinds) {
@@ -732,6 +747,7 @@ data:
       .tag.drop { color: var(--drop); }
       .tag.keep { color: var(--keep); }
       .tag.metric { color: var(--metric); }
+      .tag.aggregate { color: var(--metric); }
       .tag.disabled, .tag.unknown { color: var(--muted); }
 
       /* The attribute list used to sit behind its own nested <details>. Now
