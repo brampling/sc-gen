@@ -59,7 +59,7 @@ data:
             },
             {
               "signalType": "logs",
-              "note": "One record per request, severity DEBUG. The JSON body is parsed by the collector, so its fields become log record attributes.",
+              "note": "One record per request, severity DEBUG. Dash0 parses the JSON body on ingest, so its fields become log record attributes in Dash0. Rules that run on the Edge collector see only the string body.",
               "attributes": [
                 { "key": "otel.log.body", "example": "healthcheck probe served" },
                 { "key": "endpoint", "example": "/health" },
@@ -98,6 +98,21 @@ data:
                 { "key": "otel.log.body", "example": "checkout completed or checkout failed: payment declined" },
                 { "key": "endpoint", "example": "/checkout" },
                 { "key": "sku", "example": "sku-1003" },
+                { "key": "customer_email", "example": "user4821@example.test" },
+                { "key": "order_total", "example": "137.42 (completed only)" },
+                { "key": "cart_items", "example": "4 (completed only)" },
+                { "key": "dash0.log.processor.type", "example": "json" },
+                { "key": "log.iostream", "example": "stdout" }
+              ]
+            },
+            {
+              "signalType": "logs",
+              "note": "From inventory-service, one record per /checkout. The warehouse stock level falls by one per call and refills from 100 to 1000. As with every log here, the fields are only in the JSON body until Dash0 parses it.",
+              "attributes": [
+                { "key": "otel.log.body", "example": "stock level" },
+                { "key": "endpoint", "example": "/inventory" },
+                { "key": "sku", "example": "sku-1002" },
+                { "key": "stock_level", "example": "742" },
                 { "key": "dash0.log.processor.type", "example": "json" },
                 { "key": "log.iostream", "example": "stdout" }
               ]
