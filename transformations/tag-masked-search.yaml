@@ -1,0 +1,23 @@
+# A Custom (OTTL) rule that shows how priorities order rules. It runs at
+# priority 400, Lowest, so it runs after the Medium rule that masks the query
+# and its condition sees the masked value. Raise it to 0, Highest, and it runs
+# first, sees the raw query, matches nothing, and the attribute disappears from
+# new spans.
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: sc-gen-tag-masked-search
+  labels:
+    dash0.com/origin: sc-gen-tag-masked-search
+spec:
+  enabled: true
+  display:
+    name: Tag search spans whose query is masked
+  signal: traces
+  context: span
+  priority: 400
+  conditions:
+    - 'resource.attributes["service.name"] == "checkout-service" and IsMatch(attributes["http.target"], "q=\\*\\*\\*\\*\\*")'
+  transformations:
+    - name: Mark the span
+      statements:
+        - 'set(attributes["sc_gen.query_masked"], true)'

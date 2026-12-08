@@ -1,0 +1,24 @@
+# Mask the search term in GET /search spans. The Node agent sends the old
+# semantic conventions, so the query string sits in http.target and http.url
+# rather than url.query. Priority 200 is Medium, the default.
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: sc-gen-mask-search-query
+  labels:
+    dash0.com/origin: sc-gen-mask-search-query
+spec:
+  enabled: true
+  display:
+    name: Mask the search query in /search spans
+  signal: traces
+  context: span
+  priority: 200
+  conditions:
+    - 'resource.attributes["service.name"] == "checkout-service" and IsMatch(attributes["http.target"], "^/search")'
+  transformations:
+    - name: Mask q in http.target
+      statements:
+        - 'replace_pattern(attributes["http.target"], "(q=)(?P<query>[^&]+)", "$1*****")'
+    - name: Mask q in http.url
+      statements:
+        - 'replace_pattern(attributes["http.url"], "(q=)(?P<query>[^&]+)", "$1*****") where attributes["http.url"] != nil'

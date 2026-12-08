@@ -1,0 +1,108 @@
+# Module 2, step 3: signal-to-metrics rules that record a value you choose.
+#
+# output.type picks sum, gauge or exponential-histogram, and output.value is an
+# OTTL expression that produces the number. Both need operator 0.159.0 or later
+# and SignalControl Edge 1.6.0 or later.
+#
+# All three rules read log lines. With the operator, signal-to-metrics runs on
+# the Edge collector, which receives container logs as a plain string body: the
+# JSON fields are not log record attributes there. So the value expressions
+# parse the body themselves with ParseJSON(body). The filters match on the body
+# for the same reason.
+#
+# None of these rules depends on a transformation rule. On this operator
+# version the Edge collector derives the metrics before Dash0 runs any
+# transformation, so a metric could never see a transformed value.
+---
+# Sum: revenue. Adds up order_total from every completed checkout. Monotonic,
+# because revenue only goes up, so it queries like a counter.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0SignalToMetrics
+metadata:
+  name: checkout-revenue
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Checkout revenue
+  match:
+    signal: logs
+    filters:
+      - key: otel.log.body
+        operator: contains
+        value: checkout completed
+  output:
+    name: sc_test.checkout.revenue
+    description: Sum of order_total over completed checkouts
+    interval: 30s
+    type: sum
+    monotonic: true
+    value: Double(ParseJSON(body)["order_total"])
+    keepResourceAttributes:
+      - operator: is_one_of
+        values:
+          - service.name
+          - service.namespace
+          - k8s.namespace.name
+---
+# Gauge: the warehouse stock level that inventory-service logs on every call.
+# A gauge keeps the last value seen in each interval, so the series draws the
+# sawtooth of stock running down and being refilled.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0SignalToMetrics
+metadata:
+  name: inventory-stock-level
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Inventory stock level
+  match:
+    signal: logs
+    filters:
+      - key: otel.log.body
+        operator: contains
+        value: stock level
+  output:
+    name: sc_test.inventory.stock_level
+    description: Last warehouse stock level logged by inventory-service
+    interval: 30s
+    type: gauge
+    value: Double(ParseJSON(body)["stock_level"])
+    keepResourceAttributes:
+      - operator: is_one_of
+        values:
+          - service.name
+          - service.namespace
+          - k8s.namespace.name
+---
+# Exponential histogram: how many items each completed order holds. Query it
+# with histogram_quantile() for percentiles of cart size.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0SignalToMetrics
+metadata:
+  name: checkout-cart-items
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Items per order
+  match:
+    signal: logs
+    filters:
+      - key: otel.log.body
+        operator: contains
+        value: checkout completed
+  output:
+    name: sc_test.checkout.cart_items
+    description: Distribution of cart_items over completed checkouts
+    interval: 30s
+    type: exponential-histogram
+    value: Double(ParseJSON(body)["cart_items"])
+    maxSize: 40
+    keepResourceAttributes:
+      - operator: is_one_of
+        values:
+          - service.name
+          - service.namespace
+          - k8s.namespace.name

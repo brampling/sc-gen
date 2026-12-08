@@ -1,0 +1,33 @@
+# Module 2, step 2: transformation rules, as code.
+#
+# Build this rule in the Dash0 UI first (README, module 2), then compare it with
+# the YAML that Download YAML gives you. This file is that YAML, trimmed to
+# the fields you write yourself. Apply it with the Dash0 CLI, v1.25.0 or later:
+#
+#   dash0 apply -f transformations/
+#
+# These are not Kubernetes resources, which is why they live outside
+# manifests/.
+#
+# Mask the fake customer email in checkout-service logs. The email is inside
+# the JSON log line, and transformation rules run before Dash0 parses JSON
+# logs into attributes, so the rule masks the body itself. The attribute Dash0
+# later parses out of the body is then masked too.
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: sc-gen-mask-customer-email
+  labels:
+    dash0.com/origin: sc-gen-mask-customer-email
+spec:
+  enabled: true
+  display:
+    name: Mask customer email in checkout logs
+  signal: logs
+  context: log
+  priority: 0
+  conditions:
+    - 'resource.attributes["service.name"] == "checkout-service" and IsMatch(body, "customer_email")'
+  transformations:
+    - name: Mask the local part of customer_email
+      statements:
+        - 'replace_pattern(body, "(\"customer_email\":\")(?P<local>[^@\"]+)(@)", "$1*****$3")'
