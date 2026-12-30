@@ -1116,12 +1116,17 @@ writes it into the rule, while a rule that leaves `gaugeAggregation` out uses
 so each merged series shows whichever tier reported last. `24` drops the same
 attribute and averages the two tiers instead.
 
-It also drops the pod and ReplicaSet attributes with one entity modification,
-`drop_entity` with `k8s.pod` and `k8s.replicaset`. Dash0 expands each entity to
-the resource attributes the OpenTelemetry semantic conventions give it, such as
-`k8s.pod.name`, `k8s.pod.uid` and every pod label. `k8s.deployment.name` stays.
-`container.id` stays too, because it belongs to the container, not to the pod,
-so each series still belongs to one container.
+It also drops the pod, ReplicaSet and container attributes with one entity
+modification, `drop_entity` with `k8s.pod`, `k8s.replicaset` and `container`.
+Dash0 expands each entity to the resource attributes the OpenTelemetry semantic
+conventions give it, such as `k8s.pod.name`, `k8s.pod.uid`, every pod label and
+`container.id`. `k8s.deployment.name` stays, so each series belongs to the
+Deployment rather than to one pod.
+
+> [!TIP]
+> To change `attributeModifications` on a running rule, delete the rule, wait
+> until its merged series end, and apply it again. A merged series that is
+> already running can keep the attributes it started with.
 
 | Rule | Priority | Merges tiers by | Pod attributes |
 | --- | --- | --- | --- |
@@ -1160,11 +1165,10 @@ Second, the pods. Restart the emitter, which replaces its pod:
 kubectl -n sc-test rollout restart deploy/metric-emitter
 ```
 
-The pod attributes are gone, but the new pod brings a new `container.id`, so
-the restart still starts 9 new series. At any moment the gauge shows 9: the old
-series end with the old pod. A window that straddles the restart counts 18, and
-`verify.sh` says so. The old and new series are never averaged together,
-because `container.id` keeps them apart.
+With `24` the gauge stays at 9 series through the restart. Without it, the new
+pod would start 9 new series next to the old ones. The old pod's last value
+keeps counting toward the average until it has reported nothing for
+`staleAfter`, 100 seconds here.
 
 Delete `24` and `spatial` takes the gauge back.
 
@@ -1402,8 +1406,8 @@ edit, not a recommended production config. Delete the ones you do not want.
 - **[manifests/24-gauge-aggregation.yaml](manifests/24-gauge-aggregation.yaml).**
   A `Dash0TimeSeriesAggregation` resource that takes the emitter's gauge over
   from `spatial`: it merges the two tiers by average instead of the default
-  last, and drops the pod and ReplicaSet attributes. `container.id` stays, so
-  a rollout still starts new series.
+  last, and drops the pod, ReplicaSet and container attributes so a rollout
+  continues the same series.
 
 To add them one step at a time and see each one take effect, follow
 [Guided rollout](#guided-rollout-adding-the-rules-one-step-at-a-time) rather
