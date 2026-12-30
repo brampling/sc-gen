@@ -6,8 +6,8 @@
 # rule averages the two tiers instead. Needs operator 0.166.0 or later.
 #
 # It also drops the pod and ReplicaSet attributes the collector adds to the
-# emitter's metrics, so a rollout that replaces the pod continues the same
-# series instead of starting new ones.
+# emitter's metrics. container.id is not one of them and stays, so a restart
+# that replaces the pod still starts new series.
 #
 # Priority 1 beats spatial at 2. Only one rule applies to a datapoint, so this
 # rule takes the gauge over from spatial while it exists. Delete it and spatial
