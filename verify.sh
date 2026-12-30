@@ -133,7 +133,7 @@ RATIO_WINDOW="${RATIO_WINDOW:-30m}" \
 SC_ONLY="$ONLY" SC_VERBOSE="$VERBOSE" SC_WINDOW="$WINDOW" SC_LOOKBACK="$LOOKBACK" \
 SC_BEFORE="$BEFORE" METRIC_PROFILE="$METRIC_PROFILE" \
 python3 - <<'PYEOF'
-import json, os, time, math, datetime, urllib.parse, urllib.request, collections
+import json, os, re, time, math, datetime, urllib.parse, urllib.request, collections
 
 TOKEN = os.environ['TOKEN']
 BASE = os.environ['DASH0_API_URL'].rstrip('/')
@@ -561,10 +561,13 @@ if want('module2'):
     for sp in spans:
         a = attr_map(sp.get('attributes'))
         target = str(a.get('http.target') or a.get('url.path') or '')
-        q = str(a.get('url.query') or '')
         if not target.startswith('/search'):
             continue
-        masked = 'q=*****' in target or 'q=*****' in q
+        # Masked only if no field that can carry the query still holds a raw q=.
+        qvals = [m.group(1)
+                 for f in ('http.target', 'http.url', 'url.full', 'url.query')
+                 for m in re.finditer(r'(?:^|[?&])q=([^&#]*)', str(a.get(f) or ''))]
+        masked = bool(qvals) and all(v == '*****' for v in qvals)
         tagged = str(a.get('sc_gen.query_masked')).lower() == 'true'
         search[('masked' if masked else 'NOT masked',
                 'tagged' if tagged else 'untagged',
@@ -612,7 +615,9 @@ if want('module2'):
     else:
         labels = [json.loads(k) for k in r]
         with_pod = sum(1 for lb in labels if 'k8s_pod_name' in lb or 'k8s_pod_uid' in lb)
-        print(f'    {len(labels)} series (expect 9), {with_pod} with a pod attribute (expect 0)')
+        with_tier = sum(1 for lb in labels if 'sc_gen_tier' in lb)
+        print(f'    {len(labels)} series (expect 9), {with_pod} with a pod attribute (expect 0),')
+        print(f'    {with_tier} with sc_gen_tier (expect 0)')
         if len(labels) > 9:
             print('    More than 9 means a rule that keeps pod attributes merged them, such as')
             print('    spatial from 13 after a rollout, or that 24 changed inside the window.')

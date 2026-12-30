@@ -38,7 +38,6 @@ SignalControl change before you point it at real traffic.
 | k3s (node image) | `rancher/k3s:v1.35.5-k3s1` | Kubernetes `v1.35.5` |
 | kubectl | `v1.35.5` | any version within one minor of the cluster works |
 | Helm | `v4.3.2` | |
-| Dash0 CLI | `v1.32.0` | optional, one alternative in step 8 |
 | Node.js image | `node:22-alpine` | the workloads run their inlined source on it |
 
 A newer operator usually works, but the README describes `0.167.0`. Check the
@@ -78,18 +77,25 @@ Delete it with `k3d cluster delete sc-gen` when you are done.
 ### 1. Collect your org's endpoints and a token
 
 All three come from [app.dash0.com](https://app.dash0.com), under
-organization settings:
+organization settings. Create the token in **Settings**, **Auth Tokens** (only
+organization admins can) with dataset `default`, default ingestion dataset
+`default`, all signal types, and the permission **All permissions (querying,
+ingesting and configuring)**. That is broad on purpose: the operator ingests
+telemetry, syncs rules and reads org settings with the same token, so use a
+test org and delete the token when you are done. See
+[auth token permissions](https://dash0.com/docs/dash0/miscellaneous/glossary/auth-tokens#permissions).
+New secret tokens start with `dash0_sk_`; `auth_` is the older form.
 
 | What | Where | Looks like |
 | --- | --- | --- |
 | OTLP/gRPC endpoint | **Endpoints** → OTLP/gRPC | `ingress.eu-west-1.aws.dash0.com:4317` |
 | API endpoint | **Endpoints** | `https://api.eu-west-1.aws.dash0.com` |
-| Auth token | **Auth Tokens** | `auth_...` |
+| Auth token | **Settings**, **Auth Tokens** | `dash0_sk_...` |
 
 ```bash
 export DASH0_ENDPOINT='ingress.eu-west-1.aws.dash0.com:4317'
 export DASH0_API_URL='https://api.eu-west-1.aws.dash0.com'
-export DASH0_AUTH_TOKEN='auth_...'
+export DASH0_AUTH_TOKEN='dash0_sk_...'
 ```
 
 `verify.sh` reads `DASH0_API_URL`, so exporting it now saves passing it later.
@@ -224,7 +230,9 @@ Four new pods, two per Deployment. Note they interleave alphabetically rather
 than appearing at the end, so read the names, not the positions. The collector
 pods show `2/2` because each runs the collector alongside a
 `configuration-reloader` sidecar, the same pairing as the operator's own
-OpenTelemetry agent; the edge-proxy pods run a single container.
+OpenTelemetry agent; the edge-proxy pods run a single container. Edge-proxy
+pods that stay `0/1` usually mean a token without the **All permissions**
+permission from step 1.
 
 That is the whole visible effect of the `Dash0SignalControl` resource: the Helm
 flag in step 3 changed nothing in the cluster, and applying six lines of YAML
@@ -341,14 +349,11 @@ depends on a rule existing.
 Keep the **SignalControl pipeline** open in Dash0 next to the control panel. It
 shows each signal type flowing through the **Pre-filter**, **Transform**,
 **Convert**, **Post-filter**, **Aggregate** and **Sample** stages with the
-volume at each one, and every step below says which stage to look at. If your
-pipeline shows a single **Filter** stage and no **Transform** or
-**Post-filter**, Dash0 has not turned those views on for your org yet. The rules
-still run; read their effect with `verify.sh` instead.
+volume at each one, and every step below says which stage to look at.
 
 The rules are numbered in the order the **collector** applies them, not in the
-order the Dash0 UI lists them: the spam filter (`10`) drops signals outright, so
-everything after it only ever sees what survived; metric derivation (`11`) then
+order the Dash0 UI lists them: the spam filter (`10`) runs ahead of RED metrics
+and sampling, so they only ever see what survived; metric derivation (`11`) then
 happens on a branch that parallels the sampling pipeline, so sampling (`12`)
 cannot affect it. Aggregation (`13`) comes last because it is the only one that
 runs in the Dash0 backend rather than in your cluster, downstream of everything
@@ -547,12 +552,11 @@ straddling the sync (10m)          fully after it (2m)
 
 `GET /health` also disappears from the **RED metrics**, not just from storage.
 That is the lesson, and it surprises people: `dash0filter` runs ahead of the
-`dash0redmetrics` connector, so a spam-filtered operation costs nothing at all,
-but you also lose its RED series, so you cannot use RED to see what you filtered.
+`dash0redmetrics` connector, so a spam-filtered operation is never stored and
+never leaves the cluster, but you also lose its RED series, so you cannot use RED to see what you filtered.
 The control panel tags both rules `drop` on the `/health` row.
 
-**In the pipeline.** Open the **Pre-filter** stage (**Filter** if your pipeline
-shows one filter stage) for Spans and for Logs. The rules are listed under
+**In the pipeline.** Open the **Pre-filter** stage for Spans and for Logs. The rules are listed under
 **Spam filters**. Each rule shows its dropped volume, and the stage header shows
 volume in, kept and dropped.
 
@@ -633,8 +637,7 @@ there too, so RED series turn over on every rollout.
 
 > [!IMPORTANT]
 > The required operation name is what silently excludes whole classes of span.
-> Operation enrichment happens in the collector, one processor *before* the RED
-> connector, and it only covers **SERVER, CONSUMER and root** spans. So the
+> Operation enrichment happens in the collector, *before* the RED connector, and it only covers **SERVER, CONSUMER and root** spans. So the
 > `/checkout` → inventory-service call, a CLIENT span with a parent, is never
 > given an operation name and produces **no RED metric at all**. That is why
 > `verify.sh` compares RED against stored spans *per operation* and buckets
@@ -894,8 +897,9 @@ services send, so it matches in the pre-filter step.
 
 A transformation rule changes telemetry before it is stored. With
 SignalControl Edge on, the Edge collector runs the rules in your cluster, so
-**the email and the search term are masked before the data leaves the
-cluster**. The rules run after the pre-filter step and before conversion to
+**the email in the checkout logs and the search term in the `/search` spans are
+masked before they leave the cluster**. The `search executed` log lines still
+carry the term until step 10 drops them. The rules run after the pre-filter step and before conversion to
 metrics, and they can only read attributes that exist at that point.
 
 The collector marks what it transformed, and Dash0 does not run the rules on
@@ -965,10 +969,6 @@ kubectl apply -f manifests/21-transformation-rules.yaml
 kubectl -n sc-test get dash0telemetrytransformationrules
 ```
 
-Without the operator, `dash0 apply -f` with the
-[Dash0 CLI](https://github.com/dash0hq/dash0-cli) `v1.32.0` applies the
-download unedited.
-
 | Rule | Signal | Priority | Does |
 | --- | --- | --- | --- |
 | `sc-gen-mask-customer-email` | logs | `0`, Highest | the Mask step you built above |
@@ -988,7 +988,9 @@ rules grouped by priority.
 
 First, where the masking happened. `verify.sh` reads the transform step's own
 counters, which say whether the Edge collector or Dash0 matched each record.
-Expect **edge** only: the raw email and search term never left your cluster.
+Expect **edge** only: the email in the checkout logs and the search term in
+the `/search` spans were masked before they left the cluster. The
+`search executed` log lines still carry the term until step 10.
 
 Second, every stored checkout log shows `*****@example.test`, both in the body
 and in the `customer_email` attribute Dash0 parses from it. Records a rule
@@ -1090,7 +1092,9 @@ an operator other than `is_any`, so it can never drop every log.
 
 When a time series aggregation rule merges several gauge series into one, it
 has to pick a value. `gaugeAggregation` says how: `last` (the default), `avg`,
-`sum`, `min` or `max`. `spatial` in `13` drops `sc_gen.tier` with the default,
+`sum`, `min` or `max`. The Dash0 UI preselects **Average** for a new rule and
+writes it into the rule, while a rule that leaves `gaugeAggregation` out uses
+`last`. `spatial` in `13` drops `sc_gen.tier` with the default,
 so each merged series shows whichever tier reported last. `24` drops the same
 attribute and averages the two tiers instead.
 
@@ -1163,8 +1167,7 @@ kubectl delete -f manifests/10-spam-filters.yaml \
 
 Deleting a resource deletes its rule in Dash0. The operator tries that once,
 so keep the namespace and its `Dash0Monitoring` until the rules are gone. A
-rule you built in the UI or applied with the CLI is not a resource here; delete
-it in Dash0.
+rule you built in the UI is not a resource here; delete it in Dash0.
 
 ## What each file does
 
@@ -1452,7 +1455,7 @@ It is concise by default. Flags:
 
 | Flag | What it does |
 | --- | --- |
-| `--only <sections>` | Comma-separated from `rules`, `traces`, `logs`, `metrics`. Default all. |
+| `--only <sections>` | Comma-separated from `rules`, `traces`, `logs`, `metrics`, `module2`. Default all. |
 | `-v`, `--verbose` | Add trend charts over the lookback and fuller breakdowns. |
 | `--window <dur>` | Measurement window for stored-signal and datapoint counts. Default `5m`. |
 | `--before <dur>` | Compare metric volume now against that long ago, and split the change into spatial and temporal. |

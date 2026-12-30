@@ -7,8 +7,9 @@
 # a namespace that has a Dash0Monitoring resource (01).
 #
 # With SignalControl Edge on, the Edge collector runs these rules before the
-# telemetry leaves the cluster. The email and the search term are masked in
-# your cluster, not in Dash0.
+# telemetry leaves the cluster. The email in the checkout logs and the search
+# term in the /search spans are masked before they leave the cluster. The
+# "search executed" log lines still carry the term until step 10 (23).
 #
 # Rules for one signal run in priority order, lowest first: 0, 100, 200, 300
 # or 400, with 200 the default. Rules with the same priority run in order of
