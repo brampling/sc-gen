@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify Signal Control rule behaviour against a live Dash0 org.
+# Verify SignalControl rule behaviour against a live Dash0 org.
 #
 # Reads the cluster's own ingest token out of the operator's authorization
 # secret, then queries the Dash0 API directly. That matters when the cluster
@@ -10,7 +10,7 @@
 #   ./verify.sh                       # concise, every section
 #   ./verify.sh --only metrics        # one signal type
 #   ./verify.sh --only traces,logs
-#   ./verify.sh --only module2        # README module 2: filters, transforms, typed metrics
+#   ./verify.sh --only module2        # README module 2: steps 7 to 11
 #   ./verify.sh -v --only metrics     # add trends and per-series detail
 #   ./verify.sh --window 15m          # measurement window for datapoint counts
 #   ./verify.sh --before 1h           # compare volume now against 1h ago
@@ -77,21 +77,51 @@ want() {
 
 if want rules; then
   echo "=== rules synced to the backend ==="
-  # dash0timeseriesaggregations needs operator 0.155.0 or later. Asking for a
-  # kind whose CRD is absent fails the whole request, so it is added to the
-  # list only once the CRD is confirmed -- which keeps every kind in a single
-  # aligned table instead of appending a second one with its own column widths.
+  # Asking for a kind whose CRD is absent fails the whole request, so the
+  # newer kinds join the list only once their CRD is confirmed. That keeps
+  # every kind in one aligned table.
   RULE_KINDS=dash0samplingrules,dash0spamfilters,dash0signaltometrics
-  if kubectl get crd dash0timeseriesaggregations.operator.dash0.com >/dev/null 2>&1; then
-    RULE_KINDS="$RULE_KINDS,dash0timeseriesaggregations"
+  for crd in dash0timeseriesaggregations dash0telemetrytransformationrules; do
+    if kubectl get crd "$crd.operator.dash0.com" >/dev/null 2>&1; then
+      RULE_KINDS="$RULE_KINDS,$crd"
+    else
+      echo "  (no $crd CRD: see the README for the operator version it needs)"
+    fi
+  done
+  # The status describes the spec the operator last synced. When
+  # status.observedGeneration is behind metadata.generation, the spec changed
+  # after that, so the status is about an older spec and is not reported as
+  # current.
+  if RULES_JSON=$(kubectl get "$RULE_KINDS" -n "$NAMESPACE" -o json); then
+    printf '%s' "$RULES_JSON" | python3 -c '
+import json, sys
+rows = [("KIND", "NAME", "SYNC")]
+for item in json.load(sys.stdin).get("items", []):
+    meta, status = item.get("metadata", {}), item.get("status") or {}
+    gen, obs = meta.get("generation"), status.get("observedGeneration")
+    sync = status.get("synchronizationStatus") or "<none>"
+    if gen is not None and obs is not None and obs < gen:
+        sync = f"pending: status is for generation {obs}, spec is {gen}"
+    elif gen is not None and obs is None and status:
+        sync = f"{sync} (no observedGeneration, may be stale)"
+    rows.append((item.get("kind", "?"), meta.get("name", "?"), sync))
+if len(rows) == 1:
+    print("  none")
+else:
+    w = [max(len(r[i]) for r in rows) for i in range(2)]
+    for r in rows:
+        print(f"{r[0]:{w[0]}}   {r[1]:{w[1]}}   {r[2]}")
+'
   else
-    echo "  (no dash0timeseriesaggregations CRD -- operator predates 0.155.0)"
+    echo "  could not list the rule resources in namespace $NAMESPACE"
   fi
-  kubectl get "$RULE_KINDS" -n "$NAMESPACE" \
-    -o custom-columns='KIND:.kind,NAME:.metadata.name,SYNC:.status.synchronizationStatus'
   echo "  (on a failure, the reason is in .status.synchronizationResults[].synchronizationError)"
   echo
 fi
+
+# The emitter's profile, so the module 2 gauge check can predict each series.
+METRIC_PROFILE=$(kubectl get configmap metric-profile -n "$NAMESPACE" \
+  -o jsonpath='{.data.profile\.json}' 2>/dev/null || true)
 
 TOKEN="$TOKEN" \
 DASH0_API_URL="${DASH0_API_URL:-https://api.eu-west-1.aws.dash0.com}" \
@@ -101,9 +131,9 @@ METRIC_PREFIX="${METRIC_PREFIX:-sc_test}" \
 EMITTER_METRICS="${EMITTER_METRICS:-sc_gen.synthetic.gauge sc_gen.synthetic.counter}" \
 RATIO_WINDOW="${RATIO_WINDOW:-30m}" \
 SC_ONLY="$ONLY" SC_VERBOSE="$VERBOSE" SC_WINDOW="$WINDOW" SC_LOOKBACK="$LOOKBACK" \
-SC_BEFORE="$BEFORE" \
+SC_BEFORE="$BEFORE" METRIC_PROFILE="$METRIC_PROFILE" \
 python3 - <<'PYEOF'
-import json, os, time, datetime, urllib.parse, urllib.request, collections
+import json, os, time, math, datetime, urllib.parse, urllib.request, collections
 
 TOKEN = os.environ['TOKEN']
 BASE = os.environ['DASH0_API_URL'].rstrip('/')
@@ -164,6 +194,9 @@ def api(path, params=None, body=None):
 # a single request. Records are de-duplicated because range edges may overlap.
 PAGE_CAP = 200
 MAX_CALLS = 400
+# The last API error walk_records met, so a count read during an outage is
+# reported as no answer rather than as zero.
+WALK_ERROR = None
 
 
 def _rel(offset):
@@ -176,7 +209,10 @@ def walk_records(path, container, scope_key, record_key, ident, window):
 
     Returns (records, truncated). `truncated` is True when a range stayed
     saturated at the finest granularity attempted, making the count a floor.
+    WALK_ERROR holds the API error when a range got no answer.
     """
+    global WALK_ERROR
+    WALK_ERROR = None
     total = seconds(window)
     out = {}
     truncated = False
@@ -195,7 +231,7 @@ def walk_records(path, container, scope_key, record_key, ident, window):
         calls += 1
 
         if d.get('status') == 'error':
-            truncated = True
+            WALK_ERROR = str(d.get('error'))[:120]
             pos = end
             continue
 
@@ -235,7 +271,10 @@ def log_ident(lr):
 
 
 def cap_warning(truncated):
-    if truncated:
+    if WALK_ERROR:
+        print(f'    WARNING: part of the window got no answer from the API ({WALK_ERROR}),')
+        print('    so this count is a floor, not a total.')
+    elif truncated:
         print("    WARNING: a sub-range stayed at the API's 200-record cap even")
         print('    after splitting, so this count is a floor, not a total.')
 
@@ -293,7 +332,7 @@ if want('rules'):
         print(f'  ERR {d["error"]}')
     else:
         # signalControlEdge is an ORG entitlement flag ("this org may use
-        # Signal Control"), not a statement about this cluster -- the request
+        # SignalControl"), not a statement about this cluster: the request
         # carries no cluster identity. It reads enabled:true before the
         # operator is installed and after it is removed, so never treat it as
         # an install check. Labelled 'org entitled' here for that reason.
@@ -329,8 +368,9 @@ def attr_map(items):
 
 
 def transformed(rec):
-    """True when a transformation rule matched the record. Dash0 sets the marker
-    when a rule's conditions match, before its statements run."""
+    """True when a transformation rule matched the record. The transform step
+    sets the marker when a rule's conditions match, before its statements run,
+    whether it runs on the Edge collector or in Dash0."""
     v = attr_map(rec.get('attributes')).get('dash0.transformation.applied')
     return v is True or str(v).lower() == 'true'
 
@@ -389,45 +429,131 @@ if want('logs'):
 
 
 # -------------------------------------------------------------- module 2
-if want('module2'):
-    print('=== module 2: spam filter steps, transformations, typed metrics ===')
+def query(q):
+    """(result, error) for an instant query: {labels json: value}, or None and
+    the reason the API gave no answer."""
+    d = api('/api/prometheus/api/v1/query', {'query': q})
+    if d.get('status') != 'success':
+        return None, str(d.get('error') or d)[:120]
+    return {json.dumps(s['metric'], sort_keys=True): float(s['value'][1])
+            for s in d['data']['result']}, None
 
-    # Transformation rules are not Kubernetes resources, so the rules section
-    # cannot list them. The ones from transformations/ are named sc-gen-*.
+
+def total(q):
+    """(sum of the series, error). The sum is None when no series matched."""
+    r, err = query(q)
+    if err:
+        return None, err
+    return (sum(r.values()) if r else None), None
+
+
+def no_answer(err):
+    print(f'    no answer from the API: {err}')
+
+
+def gauge_model(profile_text):
+    """Predicts each sc_gen.synthetic.gauge series the way 06's emitter computes
+    it, without the random jitter. None when the profile is unreadable."""
+    try:
+        profile = json.loads(profile_text)
+        metric = next(m for m in profile['metrics'] if m.get('type') == 'gauge')
+        dims = profile['dimensions']
+        const = profile.get('constantAttributes') or {}
+    except Exception:
+        return None
+
+    def js_hash(text):
+        h = 0
+        for ch in text:
+            h = (h * 31 + ord(ch) + 2**31) % 2**32 - 2**31
+        return abs(h)
+
+    def value(attrs, t):
+        # Same key order as the emitter: constants, then the dimensions in
+        # profile order. JSON.stringify writes no spaces.
+        ordered = {**const, **{k: attrs[k] for k in dims}}
+        seed = js_hash(metric['name'] + json.dumps(ordered, separators=(',', ':')))
+        period = (metric.get('periodSeconds') or 600) * 1000
+        phase = (seed % 1000) / 1000 * math.pi * 2
+        wave = math.sin((t * 1000 / period) * math.pi * 2 + phase)
+        return max(0.0, (metric.get('baseline') or 100) + (metric.get('amplitude') or 0) * wave)
+
+    return metric['name'], dims, value
+
+
+if want('module2'):
+    print('=== module 2: filter steps, transformations, drop matched logs, gauges ===')
+
+    # ---- step 8 (21): which rules Dash0 holds, and where they ran
     tr = api('/api/telemetry-transformation-rules')
-    if isinstance(tr, dict) and tr.get('status') == 'error':
-        print(f'  transformation rules: ERR {str(tr.get("error"))[:120]}')
+    print('  [21] transformation rules in the dataset:')
+    if tr.get('status') == 'error':
+        no_answer(str(tr.get('error'))[:120])
     else:
-        # Accept a bare list or a list under a key; the key is not pinned here.
-        items = tr if isinstance(tr, list) else next(
-            (v for v in tr.values() if isinstance(v, list)), [])
-        names = sorted(i.get('metadata', {}).get('name', '?') for i in items if isinstance(i, dict))
+        names = sorted(i.get('metadata', {}).get('name', '?')
+                       for i in tr.get('telemetryTransformationRules', []))
         ours = [n for n in names if n.startswith('sc-gen-')]
-        print(f'  transformation rules in the org: {len(names)}, from this repo: {len(ours)}')
+        print(f'    {len(names)} in total, {len(ours)} from 21 (expect 3)')
         for n in ours:
-            print(f'    {n}')
+            print(f'      {n}')
+
+    # The transform step counts every record a rule matched, labelled with the
+    # environment that ran it. Edge means the record was transformed in the
+    # cluster, before it left. SaaS means Dash0 did it after ingest, which is
+    # what happens while an Edge collector has not received the rules yet.
+    print(f'  [21] records a transformation rule matched, by where it ran (rate window {RATIO_WINDOW}):')
+    any_answer = False
+    for signal in ('logs', 'spans'):
+        r, err = query(f'sum by (dash0_signal_control_environment) (rate({{otel_metric_name='
+                       f'"dash0.signal_control.{signal}_out", dash0_signal_control_component="transform"}}'
+                       f'[{RATIO_WINDOW}]))')
+        if err:
+            no_answer(err)
+            break
+        any_answer = True
+        by_env = {json.loads(k).get('dash0_signal_control_environment', '?'): v for k, v in r.items()}
+        edge, saas = by_env.get('edge'), by_env.get('saas')
+        if not by_env:
+            verdict = 'none yet'
+        elif edge and not saas:
+            verdict = 'all in the cluster'
+        elif saas and not edge:
+            verdict = 'all in Dash0, not in the cluster'
+        else:
+            verdict = 'both: the window straddles a collector start or a rule change'
+        print(f'    {signal:5} edge {fmt(edge, "8.3f")}/s  saas {fmt(saas, "8.3f")}/s  {verdict}')
+    if any_answer:
+        print('    (expect edge only. Run it again with RATIO_WINDOW=5m right after a change.)')
 
     records, truncated = walk_records('/api/logs', 'resourceLogs', 'scopeLogs',
                                       'logRecords', log_ident, WINDOW)
     email = collections.Counter()
-    stock = 0
+    stock = searches = 0
     for lr in records:
         body = lr.get('body', {}).get('stringValue', '')
         if '"stock level"' in body:
             stock += 1
+        if '"search executed"' in body:
+            searches += 1
         if 'customer_email' not in body:
             continue
         masked = '"customer_email":"*****@' in body
         email[('masked' if masked else 'NOT masked',
                'marked' if transformed(lr) else 'unmarked')] += 1
-    print(f'  checkout logs carrying customer_email in the last {WINDOW}:')
-    if not email:
+    logs_down = WALK_ERROR if not records else None
+    print(f'  [21] stored checkout logs carrying customer_email in the last {WINDOW}:')
+    if logs_down:
+        no_answer(logs_down)
+    elif not email:
         print('    none')
     for (m, t), v in sorted(email.items()):
         print(f'    {v:5d}  {m}, dash0.transformation.applied {t}')
-    print(f'  stored "stock level" logs in the last {WINDOW}: {stock}'
-          '  (0 once drop-stock-level-logs is in force)')
-    cap_warning(truncated)
+    for tag, label, n, rule in (('20', 'stock level', stock, 'drop-stock-level-logs is in force'),
+                                ('23', 'search executed', searches, 'search-executed drops them')):
+        shown = 'no answer from the API' if logs_down else n
+        print(f'  [{tag}] stored "{label}" logs in the last {WINDOW}: {shown}  (0 once {rule})')
+    if not logs_down:
+        cap_warning(truncated)
 
     spans, truncated = walk_records('/api/spans', 'resourceSpans', 'scopeSpans',
                                     'spans', span_ident, WINDOW)
@@ -435,31 +561,108 @@ if want('module2'):
     for sp in spans:
         a = attr_map(sp.get('attributes'))
         target = str(a.get('http.target') or a.get('url.path') or '')
-        query = str(a.get('url.query') or '')
+        q = str(a.get('url.query') or '')
         if not target.startswith('/search'):
             continue
-        masked = 'q=*****' in target or 'q=*****' in query
+        masked = 'q=*****' in target or 'q=*****' in q
         tagged = str(a.get('sc_gen.query_masked')).lower() == 'true'
         search[('masked' if masked else 'NOT masked',
                 'tagged' if tagged else 'untagged',
                 'marked' if transformed(sp) else 'unmarked')] += 1
-    print(f'  stored /search spans in the last {WINDOW}:')
-    if not search:
-        print('    none (the sampling rules in 12 keep few of them)')
-    for (m, t, k), v in sorted(search.items()):
-        print(f'    {v:5d}  {m}, sc_gen.query_masked {t}, dash0.transformation.applied {k}')
-    cap_warning(truncated)
+    print(f'  [21] stored /search spans in the last {WINDOW}:')
+    if WALK_ERROR and not spans:
+        no_answer(WALK_ERROR)
+    else:
+        if not search:
+            print('    none (the sampling rules in 12 keep few of them)')
+        for (m, t, k), v in sorted(search.items()):
+            print(f'    {v:5d}  {m}, sc_gen.query_masked {t}, dash0.transformation.applied {k}')
+        cap_warning(truncated)
 
-    # Names come from manifests/22-signal-to-metrics-typed.yaml.
-    print('  typed signal-to-metrics outputs:')
-    for suffix, kind, query in (
-            ('checkout.revenue', 'sum', 'sum(rate({{otel_metric_name="{n}"}}[5m])) * 60'),
-            ('inventory.stock_level', 'gauge', 'avg(last_over_time({{otel_metric_name="{n}"}}[5m]))'),
-            ('checkout.cart_items', 'exp histogram', 'count({{otel_metric_name="{n}"}})')):
+    # ---- step 9 (22): typed outputs. Names come from 22-signal-to-metrics-typed.yaml.
+    print('  [22] typed signal-to-metrics outputs:')
+    for suffix, kind, q, unit in (
+            ('checkout.revenue', 'sum', 'sum(rate({{otel_metric_name="{n}"}}[5m])) * 60', 'per minute'),
+            ('inventory.stock_level', 'gauge', 'avg(last_over_time({{otel_metric_name="{n}"}}[5m]))', 'latest, averaged'),
+            ('checkout.cart_items', 'exp histogram', 'count({{otel_metric_name="{n}"}})', 'series')):
         name = f'{METRIC_PREFIX}.{suffix}'
-        v = scalar(query.format(n=name))
-        unit = {'sum': 'per minute', 'gauge': 'latest, averaged', 'exp histogram': 'series'}[kind]
-        print(f'    {name:34} {kind:13} {fmt(v, ".1f"):>9}  ({unit})')
+        v, err = total(q.format(n=name))
+        print(f'    {name:34} {kind:13} {"ERR" if err else fmt(v, ".1f"):>9}  ({unit})')
+
+    # ---- step 10 (23): the counter keeps counting the lines it drops
+    name = f'{METRIC_PREFIX}.search.executed'
+    v, err = total(f'sum(rate({{otel_metric_name="{name}"}}[5m])) * 60')
+    print(f'  [23] {name}: ', end='')
+    if err:
+        print()
+        no_answer(err)
+    elif v is None:
+        print('no series yet')
+    else:
+        print(f'{v:.1f} per minute while the stored lines stay at 0 (expect about 30 per minute)')
+
+    # ---- step 11 (24): gauge average, and pods rolled up to the Deployment
+    print(f'  [24] aggregated sc_gen.synthetic.gauge series in the last {WINDOW}:')
+    sel = '{otel_metric_name="sc_gen.synthetic.gauge", dash0_metric_datapoint_interval!=""}'
+    r, err = query(f'count_over_time({sel}[{WINDOW}])')
+    if err:
+        no_answer(err)
+    elif not r:
+        print('    none')
+    else:
+        labels = [json.loads(k) for k in r]
+        with_pod = sum(1 for lb in labels if 'k8s_pod_name' in lb or 'k8s_pod_uid' in lb)
+        print(f'    {len(labels)} series (expect 9), {with_pod} with a pod attribute (expect 0)')
+        if len(labels) > 9:
+            print('    More than 9 means a rule that keeps pod attributes merged them, such as')
+            print('    spatial from 13 after a rollout, or that 24 changed inside the window.')
+
+    model = gauge_model(os.environ.get('METRIC_PROFILE', ''))
+    if model is None:
+        print('    (no metric-profile ConfigMap, so the merge check below is skipped)')
+    elif not err and r:
+        metric_name, dims, value = model
+        tier_key = 'sc_gen.tier'
+        tiers = dims.get(tier_key, [])
+        rng = api('/api/prometheus/api/v1/query_range',
+                  {'query': sel, 'start': NOW - int(seconds(WINDOW)), 'end': NOW, 'step': 10})
+        if rng.get('status') != 'success' or len(tiers) != 2:
+            print('    merge check: no range answer from the API')
+        else:
+            # For each merged series, which prediction do the stored values
+            # follow: the mean of the two tiers (avg), or one tier alone (last)?
+            # The aggregation delay shifts the stored timestamps, so each
+            # prediction gets its best shift within 40s before fitting.
+            wins = collections.Counter()
+            for s in rng['data']['result']:
+                lb = s['metric']
+                attrs = {k: lb.get(k.replace('.', '_')) for k in dims if k != tier_key}
+                if None in attrs.values():
+                    continue
+                pts = [(float(t), float(v)) for t, v in s['values']]
+                if len(pts) < 6:
+                    continue
+
+                def pred(kind, t):
+                    a, b = (value({**attrs, tier_key: x}, t) for x in tiers)
+                    return {'avg': (a + b) / 2, tiers[0]: a, tiers[1]: b}[kind]
+
+                def rms(kind):
+                    return min(math.sqrt(sum((v - pred(kind, t - shift)) ** 2 for t, v in pts) / len(pts))
+                               for shift in range(0, 41, 5))
+
+                scores = {kind: rms(kind) for kind in ('avg', tiers[0], tiers[1])}
+                best = min(scores, key=scores.get)
+                runner_up = sorted(scores.values())[1]
+                # Too close to call when the tiers happen to run in phase.
+                wins[best if runner_up - scores[best] > 3 else 'undecided'] += 1
+            if not wins:
+                print('    merge check: not enough points yet')
+            else:
+                parts = ', '.join(f'{k} {v}' for k, v in wins.most_common())
+                print(f'    merged values follow: {parts}')
+                print(f'    (avg means gaugeAggregation: avg is in force. One tier alone means the')
+                print(f'     default last, which is what spatial in 13 does.)')
     print()
 
 
@@ -680,7 +883,7 @@ if want('metrics'):
         print('     Dash0SignalToMetrics resource. They rewrite a label rather than')
         print('     drop datapoints, so they are expected to show no reduction.)')
 
-    # -- dataset-wide accounting, per Signal Control component
+    # -- dataset-wide accounting, per SignalControl component
     #
     # These must be scoped by component before dividing. The in and out counters
     # do not cover the same populations: in carries both the 'filter' and
@@ -689,7 +892,7 @@ if want('metrics'):
     # Dividing the unscoped sums compares different populations and produced a
     # meaningless 0.99 while aggregation was really cutting 90% of its input.
     print()
-    print(f'  dataset-wide datapoints by Signal Control component (rate window {RATIO_WINDOW}):')
+    print(f'  dataset-wide datapoints by SignalControl component (rate window {RATIO_WINDOW}):')
     for component in ('time_series_aggregation', 'filter'):
         sel = f'dash0_signal_control_component="{component}"'
         c_in = scalar(f'sum(rate({{otel_metric_name="dash0.signal_control.metric_data_points_in", {sel}}}[{RATIO_WINDOW}]))')
@@ -722,9 +925,9 @@ if want('metrics'):
             trend(f'sum(count_over_time({{otel_metric_name="{metric}", dash0_metric_datapoint_interval!=""}}[{WINDOW}]))'
                   f' / {win_s / 60:g}', f'{metric} AGGREGATED dp/min')
         trend(f'sum(rate({{otel_metric_name="dash0.signal_control.metric_data_points_in"}}[{RATIO_WINDOW}]))',
-              'Signal Control dp/sec IN')
+              'SignalControl dp/sec IN')
         trend(f'sum(rate({{otel_metric_name="dash0.signal_control.metric_data_points_out"}}[{RATIO_WINDOW}]))',
-              'Signal Control dp/sec OUT')
+              'SignalControl dp/sec OUT')
         trend('sum by (dash0_signal_control_rule_id) '
               f'(rate({{otel_metric_name="dash0.signal_control.per_rule.metric_data_points_in"}}[{RATIO_WINDOW}]))',
               'per-rule dp/sec IN', keep={'dash0_signal_control_rule_id'})

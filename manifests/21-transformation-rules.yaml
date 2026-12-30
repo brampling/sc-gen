@@ -1,0 +1,96 @@
+# Module 2, step 8: transformation rules, as code.
+#
+# Build the first rule in the Dash0 UI (README, step 8), then compare it with
+# what Download YAML gives you. This file is that YAML with the edits
+# kubectl needs: an apiVersion, a namespace, and no spec.labels. The operator
+# syncs each rule to Dash0, needs operator 0.165.0 or later, and only acts in
+# a namespace that has a Dash0Monitoring resource (01).
+#
+# With SignalControl Edge on, the Edge collector runs these rules before the
+# telemetry leaves the cluster. The email and the search term are masked in
+# your cluster, not in Dash0.
+#
+# Rules for one signal run in priority order, lowest first: 0, 100, 200, 300
+# or 400, with 200 the default. Rules with the same priority run in order of
+# metadata.name.
+---
+# Mask the fake customer email in checkout-service logs. The email is inside
+# the JSON log line, and no transformation rule can read the attribute Dash0
+# later parses out of it, so the rule masks the body itself. The attribute
+# parsed from the masked body is then masked too.
+#
+# The statement is exactly what the UI's Mask step writes for the pattern
+# "customer_email":"<masked_1>@ with masked_1 typed "Word", so the rule shows
+# as a Mask step in the UI rather than as Custom (OTTL).
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: sc-gen-mask-customer-email
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Mask customer email in checkout logs
+  signal: logs
+  context: log
+  priority: 0
+  conditions:
+    - 'resource.attributes["service.name"] == "checkout-service" and IsMatch(log.body, "customer_email")'
+  transformations:
+    - name: Mask the local part of customer_email
+      statements:
+        - 'replace_pattern(log.body, "(\"customer_email\":\")(?P<masked_1>\\b\\w+\\b)(@)", "$1*****$3")'
+---
+# Mask the search term in GET /search spans. The Node agent sends the old
+# semantic conventions, so the query string sits in http.target and http.url
+# rather than url.query. Priority 200 is Medium, the default.
+#
+# Each statement is exactly what the UI's Mask step writes for the pattern
+# q=<masked_1> with masked_1 typed "Text without spaces", which covers the
+# query-<n> terms the load generator sends. replace_pattern leaves a span
+# without http.url unchanged, so the second step needs no condition of its own.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: sc-gen-mask-search-query
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Mask the search query in /search spans
+  signal: traces
+  context: span
+  priority: 200
+  conditions:
+    - 'resource.attributes["service.name"] == "checkout-service" and IsMatch(attributes["http.target"], "^/search")'
+  transformations:
+    - name: Mask q in http.target
+      statements:
+        - 'replace_pattern(attributes["http.target"], "(q=)(?P<masked_1>\\S+)", "$1*****")'
+    - name: Mask q in http.url
+      statements:
+        - 'replace_pattern(attributes["http.url"], "(q=)(?P<masked_1>\\S+)", "$1*****")'
+---
+# A Custom (OTTL) rule that shows how priorities order rules. It runs at
+# priority 400, Lowest, so it runs after the Medium rule that masks the query
+# and its condition sees the masked value. Change it to 0, Highest, and it runs
+# first, sees the raw query, matches nothing, and the attribute disappears from
+# new spans.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: sc-gen-tag-masked-search
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Tag search spans whose query is masked
+  signal: traces
+  context: span
+  priority: 400
+  conditions:
+    - 'resource.attributes["service.name"] == "checkout-service" and IsMatch(attributes["http.target"], "q=\\*\\*\\*\\*\\*")'
+  transformations:
+    - name: Mark the span
+      statements:
+        - 'set(attributes["sc_gen.query_masked"], true)'

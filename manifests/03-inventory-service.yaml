@@ -3,7 +3,7 @@
 # This exists so /checkout produces a genuinely distributed trace across two
 # services rather than a trace that loops back to its own port. The span count,
 # the operation names and the attributes are all unchanged from when
-# checkout-service served /inventory itself -- the only difference is that the
+# checkout-service served /inventory itself. The only difference is that the
 # /inventory SERVER span now carries service.name="inventory-service", which is
 # what lets Dash0 draw a checkout-service -> inventory-service edge in the
 # service map.

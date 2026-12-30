@@ -149,7 +149,7 @@ data:
         // Groups this emitter with checkout-service and inventory-service as
         // one application in the Dash0 catalog. Without it the emitter is just
         // an unrelated service that happens to share a cluster. Metrics carry
-        // no trace context, so it can never gain a service-map edge -- the
+        // no trace context, so it can never gain a service-map edge. The
         // shared namespace is what ties it to the rest.
         'service.namespace': profile.serviceNamespace || 'sc-gen',
         'deployment.environment.name': 'lab',

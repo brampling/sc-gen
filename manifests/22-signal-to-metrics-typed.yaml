@@ -1,4 +1,4 @@
-# Module 2, step 3: signal-to-metrics rules that record a value you choose.
+# Module 2, step 9: signal-to-metrics rules that record a value you choose.
 #
 # output.type picks sum, gauge or exponential-histogram, and output.value is an
 # OTTL expression that produces the number. Both need operator 0.159.0 or later
@@ -10,9 +10,9 @@
 # parse the body themselves with ParseJSON(body). The filters match on the body
 # for the same reason.
 #
-# None of these rules depends on a transformation rule. On this operator
-# version the Edge collector derives the metrics before Dash0 runs any
-# transformation, so a metric could never see a transformed value.
+# Signal-to-metrics runs after transformation rules, so these rules read the
+# checkout body after 21 has masked its email. The masked body is still valid
+# JSON and none of these rules reads the email, so nothing changes for them.
 ---
 # Sum: revenue. Adds up order_total from every completed checkout. Monotonic,
 # because revenue only goes up, so it queries like a counter.

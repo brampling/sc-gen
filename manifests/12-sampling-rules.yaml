@@ -64,7 +64,7 @@ spec:
 # 4. Baseline safety net: keep 1% of every trace that no more specific rule
 #    already retains. Rules are OR'd together (any matching rule keeps the
 #    trace), so this doesn't reduce what keep-all-errors, sample-checkout-25pct,
-#    or rate-limit-search already retain -- it just puts a floor under
+#    or rate-limit-search already retain. It just puts a floor under
 #    everything else, most visibly GET /orders/:id, which has no rule of its
 #    own today and is otherwise fully dropped.
 apiVersion: operator.dash0.com/v1alpha1

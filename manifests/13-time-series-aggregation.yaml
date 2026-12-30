@@ -3,9 +3,8 @@
 # spatial aggregation drops an attribute, collapsing series; temporal
 # aggregation resamples slower, cutting samples per series.
 #
-# New in operator 0.155.0. Before that there was no CRD for aggregation and
-# this step had to be done by hand in the Dash0 UI, which is why it is the
-# last manifest rather than sharing 12's numbering.
+# Needs operator 0.155.0 or later. Step 11 (24) adds gaugeAggregation and
+# entity modifications, which need 0.166.0.
 ---
 # Spatial: drop an attribute, so the series that differed only by that
 # attribute collapse into one. 18 series -> 9.
@@ -31,7 +30,7 @@ spec:
       spec:
         # context matters more than anything else here. sc_gen.tier is a
         # datapoint attribute, so dropping it in the resource or scope context
-        # matches nothing, syncs cleanly, and collapses no series at all --
+        # matches nothing, syncs cleanly, and collapses no series at all,
         # while still resampling the metric at the interval below, which can
         # *increase* volume. If a rule reports no reduction, check this first.
         context: datapoint
@@ -69,7 +68,7 @@ spec:
 # Catchall: deliberately inert, and kept because proving that is the lesson.
 #
 # It matches every sc_gen metric, which includes both metrics above, and it
-# resamples at 5m -- far more aggressive than either. It still does nothing to
+# resamples at 5m, far more aggressive than either. It still does nothing to
 # them, because matching is not the same as winning: Dash0 picks exactly one
 # rule per datapoint and the lower priority takes it. Raise this to 1, or drop
 # the other two, and it takes over immediately.

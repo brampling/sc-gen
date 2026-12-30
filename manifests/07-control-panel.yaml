@@ -1,5 +1,5 @@
 # A web UI for the test bed: a toggle per generating workload, and a live list
-# of the signals they send with the type, attributes, and Signal Control rules
+# of the signals they send with the type, attributes, and SignalControl rules
 # for each one.
 #
 # Reach it with:
@@ -12,7 +12,7 @@
 #
 # It talks to the Kubernetes API with its own ServiceAccount. The Role below is
 # namespaced and grants only what the UI needs: scale the two generating
-# Deployments, read their profiles, read pods, and read the Signal Control rules.
+# Deployments, read their profiles, read pods, and read the SignalControl rules.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -49,7 +49,7 @@ rules:
   # Read-only. The panel never edits a rule; it only shows which rule targets
   # which signal.
   - apiGroups: ["operator.dash0.com"]
-    resources: ["dash0spamfilters", "dash0samplingrules", "dash0signaltometrics", "dash0timeseriesaggregations"]
+    resources: ["dash0spamfilters", "dash0samplingrules", "dash0signaltometrics", "dash0timeseriesaggregations", "dash0telemetrytransformationrules"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -219,7 +219,17 @@ data:
         return {
           effect: spec.enabled === false ? 'disabled' : 'metric',
           signalTypes: [match.signal === 'spans' ? 'traces' : match.signal || 'unknown'],
-          detail: `${(spec.output && spec.output.name) || '?'} from ${match.signal || '?'} where ${describeFilters(match.filters)}`,
+          detail: `${(spec.output && spec.output.name) || '?'} from ${match.signal || '?'} where ${describeFilters(match.filters)}`
+            + (spec.dropMatched ? ', then drops the matched logs' : ''),
+        };
+      }
+      if (kind === 'Dash0TelemetryTransformationRule') {
+        const steps = (spec.transformations || []).map((x) => x.name).filter(Boolean);
+        return {
+          effect: spec.enabled === false ? 'disabled' : 'transform',
+          signalTypes: [spec.signal || 'unknown'],
+          detail: `${(spec.display && spec.display.name) || '?'}, priority ${spec.priority ?? 200}`
+            + (steps.length ? `: ${steps.join(', ')}` : ''),
         };
       }
       if (kind === 'Dash0TimeSeriesAggregation') {
@@ -228,10 +238,24 @@ data:
         return {
           effect: spec.enabled === false ? 'disabled' : 'aggregate',
           signalTypes: ['metrics'],
-          detail: `metrics where name ${m.operator || '?'} ${JSON.stringify(m.value ?? m.values)}, priority ${spec.priority ?? '?'}${interval ? `, every ${interval}` : ''}`,
+          detail: `metrics where name ${m.operator || '?'} ${JSON.stringify(m.value ?? m.values)}, priority ${spec.priority ?? '?'}${interval ? `, every ${interval}` : ''}`
+            + (spec.gaugeAggregation ? `, gauges merged by ${spec.gaugeAggregation}` : ''),
         };
       }
       return { effect: 'unknown', signalTypes: [], detail: '' };
+    }
+
+    // The status describes the spec the operator last saw. Until
+    // observedGeneration catches up with metadata.generation, it describes an
+    // older spec, so report the change as pending rather than as synced.
+    function syncState(item) {
+      const status = item.status || {};
+      const generation = item.metadata && item.metadata.generation;
+      if (generation !== undefined && status.observedGeneration !== undefined
+          && status.observedGeneration < generation) {
+        return 'pending';
+      }
+      return status.synchronizationStatus || 'unknown';
     }
 
     async function loadRules() {
@@ -242,6 +266,8 @@ data:
         // Needs operator 0.155.0 or later. On older operators the list call
         // fails and the panel reports the missing CRD like any other.
         ['dash0timeseriesaggregations', 'Dash0TimeSeriesAggregation'],
+        // Needs operator 0.165.0 or later.
+        ['dash0telemetrytransformationrules', 'Dash0TelemetryTransformationRule'],
       ];
       const out = [];
       for (const [plural, kind] of kinds) {
@@ -255,14 +281,14 @@ data:
               effect,
               detail,
               signalTypes,
-              sync: (item.status && item.status.synchronizationStatus) || 'unknown',
+              sync: syncState(item),
               // Used only for the textual operation match below.
               specText: JSON.stringify(item.spec || {}),
             });
           }
         } catch (err) {
           // A missing CRD is a legitimate state: the operator may not be
-          // installed, or Signal Control may be off. Surface it, do not crash.
+          // installed, or SignalControl may be off. Surface it, do not crash.
           out.push({ kind, name: null, error: err.message });
         }
       }
@@ -613,7 +639,7 @@ data:
     <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Signal Control test bed</title>
+    <title>SignalControl test bed</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -702,7 +728,7 @@ data:
       .note { color: var(--muted); font-size: 12px; margin: -2px 0 12px; max-width: 78ch; }
 
       /* Each signal is a <details>. Collapsed it shows only the activity dot,
-         the name, and the signal-type badges -- enough to go find it in Dash0.
+         the name, and the signal-type badges, enough to go find it in Dash0.
          Everything else lives in .signal-body. */
       .signal { border-top: 1px solid var(--border); }
       .signal:first-of-type { border-top: 0; }
@@ -748,6 +774,7 @@ data:
       .tag.keep { color: var(--keep); }
       .tag.metric { color: var(--metric); }
       .tag.aggregate { color: var(--metric); }
+      .tag.transform { color: var(--accent); }
       .tag.disabled, .tag.unknown { color: var(--muted); }
 
       /* The attribute list used to sit behind its own nested <details>. Now
@@ -787,7 +814,7 @@ data:
     </head>
     <body>
     <main>
-      <h1>Signal Control test bed</h1>
+      <h1>SignalControl test bed</h1>
       <p class="sub">Namespace <code id="ns">…</code>. Traffic comes from the <code>load-profile</code> ConfigMap, metrics from <code>metric-profile</code>.</p>
 
       <div class="card" id="toggles"></div>
@@ -809,7 +836,7 @@ data:
         <ul id="errors"></ul>
       </div>
 
-      <footer id="footer">—</footer>
+      <footer id="footer">-</footer>
     </main>
 
     <script>
@@ -852,7 +879,7 @@ data:
       const types = s.signalTypes.map((t) => `<span class="tag ${esc(t)}">${esc(t)}</span>`).join('');
       // Flag an http stream whose observed rate has drifted well away from the
       // configured rate: that usually means the generator is throttled or the
-      // target is slow, not that a Signal Control rule did something.
+      // target is slow, not that a SignalControl rule did something.
       const drift = s.source === 'http' && s.active
         && Math.abs(s.rate.observed - s.rate.configured) > s.rate.configured * 0.35;
       const nums = s.active
@@ -875,7 +902,7 @@ data:
         : s.transportErrors
           ? `<p class="purpose">Recovered. ${s.transportErrors} failed ${s.transportErrors === 1 ? 'request' : 'requests'} since this pod started.</p>`
           : '';
-      const disabled = s.enabledInProfile ? '' : ' <span class="empty">— disabled in profile</span>';
+      const disabled = s.enabledInProfile ? '' : ' <span class="empty">(disabled in profile)</span>';
       const attrCount = s.emits.reduce((a, e) => a + ((e.attributes || []).length), 0);
 
       const attrs = s.emits.length
@@ -931,7 +958,7 @@ data:
           <div class="toggle-meta">${esc(pods ? `${meta} ${pods}` : meta)}</div>
         </div>
         <div class="rate">
-          <b>${w.reachable ? value : '—'}</b>
+          <b>${w.reachable ? value : '-'}</b>
           <span>${unit}</span>
         </div>
       </div>`;
@@ -946,7 +973,7 @@ data:
       }
 
       $('signals-heading').textContent = st.signals.length
-        ? `Signals — ${st.totals.activeSignals ? `${st.totals.activeSignals} of ${st.totals.totalSignals} active` : 'none active'}`
+        ? `Signals: ${st.totals.activeSignals ? `${st.totals.activeSignals} of ${st.totals.totalSignals} active` : 'none active'}`
         : 'Signals';
       $('signals').innerHTML = st.signals.length
         ? st.signals.map(signalRow).join('')

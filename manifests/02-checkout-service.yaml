@@ -150,8 +150,8 @@ spec:
         # derives service.name from app.kubernetes.io/name and
         # service.namespace from app.kubernetes.io/part-of, and only when
         # service.name is not already set. Without them the log resource
-        # reaches Signal Control unidentified, and a signal-to-metrics rule
-        # over logs has no service.name to keep -- so its output metric falls
+        # reaches SignalControl unidentified, and a signal-to-metrics rule
+        # over logs has no service.name to keep, so its output metric falls
         # back to service.name="signal-to-metrics" instead of this workload.
         app.kubernetes.io/name: checkout-service
         app.kubernetes.io/part-of: sc-gen
@@ -166,8 +166,8 @@ spec:
             # OTEL_INJECTOR_SERVICE_NAME into this container as a field
             # reference to that label, and the injector turns it into
             # service.name. Setting OTEL_SERVICE_NAME here makes the operator
-            # skip that derivation entirely -- a container's own service
-            # attributes always win -- and the value is the same either way.
+            # skip that derivation entirely (a container's own service
+            # attributes always win), and the value is the same either way.
             # Kept because it states this service's identity where someone
             # reading the manifest will look for it, rather than leaving it
             # implied by a label.

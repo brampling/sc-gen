@@ -1,8 +1,8 @@
 # The traffic definition. This is the file you edit to change what the test bed
-# sends into Signal Control.
+# sends into SignalControl.
 #
 # The load generator reads it and re-reads it every 10 seconds, so an edit takes
-# effect without a restart -- allow up to ~60s for kubelet to propagate the
+# effect without a restart. Allow up to ~60s for kubelet to propagate the
 # ConfigMap into the pod, then 10s for the reload. The control panel reads the
 # same ConfigMap to render its signal list, so there is one source of truth for
 # what is being generated.
@@ -12,7 +12,7 @@
 #   path        request path on checkout-service; {rand} expands to a random int
 #   operation   the dash0.operation.name the span will carry, after the
 #               dash0operation processor normalises the path. Used to line each
-#               stream up against the Signal Control rules that target it.
+#               stream up against the SignalControl rules that target it.
 #   intervalMs  delay between requests
 #   enabled     set false to stop one stream without stopping the generator
 #   purpose     free text, shown in the control panel
