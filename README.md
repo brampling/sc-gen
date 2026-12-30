@@ -553,12 +553,16 @@ straddling the sync (10m)          fully after it (2m)
 `GET /health` also disappears from the **RED metrics**, not just from storage.
 That is the lesson, and it surprises people: `dash0filter` runs ahead of the
 `dash0redmetrics` connector, so a spam-filtered operation is never stored and
-never leaves the cluster, but you also lose its RED series, so you cannot use RED to see what you filtered.
-The control panel tags both rules `drop` on the `/health` row.
+never leaves the cluster, but you also lose its RED series, so you cannot use
+RED to see what you filtered. The control panel tags both rules `drop` on the
+`/health` row.
 
-**In the pipeline.** Open the **Pre-filter** stage for Spans and for Logs. The rules are listed under
-**Spam filters**. Each rule shows its dropped volume, and the stage header shows
-volume in, kept and dropped.
+**In the pipeline.** Open the **Pre-filter** stage for Logs:
+`drop-healthcheck-logs` shows the volume it dropped and a **pre** label. For
+Spans, open **Post-filter**: `drop-health-spans` matches `dash0.operation.name`,
+which the Edge collector adds after the pre-filter step, so it drops there and
+carries a **post** label. The top of the panel shows volume in, kept and
+dropped for the step you opened. Step 7 explains the two steps.
 
 > [!IMPORTANT]
 > Do not judge this by the clock. `synchronizedAt` records the operator's push
@@ -637,7 +641,8 @@ there too, so RED series turn over on every rollout.
 
 > [!IMPORTANT]
 > The required operation name is what silently excludes whole classes of span.
-> Operation enrichment happens in the collector, *before* the RED connector, and it only covers **SERVER, CONSUMER and root** spans. So the
+> Operation enrichment happens in the collector, *before* the RED connector,
+> and it only covers **SERVER, CONSUMER and root** spans. So the
 > `/checkout` → inventory-service call, a CLIENT span with a parent, is never
 > given an operation name and produces **no RED metric at all**. That is why
 > `verify.sh` compares RED against stored spans *per operation* and buckets
@@ -841,13 +846,14 @@ ingest. That one fact explains most of what this module shows.
 
 ### Step 7: pre-filter and post-filter steps (`20`)
 
-The Edge collector checks every spam filter rule in two steps. The
-**pre-filter** step runs on telemetry as it arrives. The **post-filter** step
-runs after the collector has transformed the telemetry, added
-`dash0.operation.name` and converted it to metrics. You do not choose the step:
-a rule drops data in the post-filter step only when it matches something that
-was added after the pre-filter step. Dash0 runs the same two steps again on
-what reaches it, after it has parsed JSON log lines.
+The Edge collector runs the spam filter rules in two steps. The **pre-filter**
+step runs on telemetry as it arrives. The **post-filter** step runs after the
+collector has transformed the telemetry, added `dash0.operation.name` and
+converted it to metrics. You do not choose the step. A rule drops data in the
+pre-filter step when it can. It waits for the post-filter step when it has a
+negative condition, such as `is_not`, or when it matches something added after
+the pre-filter step. Dash0 runs the same two steps again on what reaches it,
+after it has parsed JSON log lines.
 
 `20` adds two rules next to the two from `10`. Here is where each of the four
 drops its data:
@@ -870,12 +876,13 @@ Wait up to 5 minutes, then:
 ./verify.sh --only logs,module2
 ```
 
-**In the pipeline.** Open the **Pre-filter** stage for Logs and find the
+**In the pipeline.** Open the **Post-filter** stage for Logs and find the
 `drop-stock-level-logs` row. It carries a **post** label, and its **Dropped**
-count grows. Switch **Filter step** to **Post-filter** to see the drops for
-that step alone. Read the rule's row rather than the **Pre-filter** and
-**Post-filter** node volumes: Dash0 does not count telemetry the Edge collector
-has already counted, so the node volumes may not show a drop that Dash0 makes.
+count grows. The label shows where a rule dropped data in the selected time
+range. Switch **Filter step** to **Pre-filter**: the row keeps its label but
+shows no drops, because each step counts only its own. At the top of the panel,
+**Volume in** and **Kept** leave out telemetry the Edge collector has already
+counted, so read the rule's row for a drop that Dash0 makes.
 
 **What to point out.** Count the stored logs with `./verify.sh --only module2`:
 the `stock level` lines stop reaching storage. They were not dropped early.
@@ -887,8 +894,9 @@ The two `/health` span rules make the same point inside the cluster.
 `drop-health-spans` drops them after, so a signal-to-metrics rule on `/health`
 would still count them. Neither lets them leave the cluster, and RED metrics
 lose `GET /health` either way, because RED is derived after the post-filter
-step. Delete `drop-health-spans` from `10` to see the raw rule do the work on
-its own.
+step. Once `20` is in place, the raw rule takes every `/health` span first, so
+`drop-health-spans` has nothing left to drop. Delete `drop-health-spans-raw`
+and the drops move back to the post-filter step.
 
 To keep data out of your metrics, write the rule against the attributes your
 services send, so it matches in the pre-filter step.
@@ -899,8 +907,9 @@ A transformation rule changes telemetry before it is stored. With
 SignalControl Edge on, the Edge collector runs the rules in your cluster, so
 **the email in the checkout logs and the search term in the `/search` spans are
 masked before they leave the cluster**. The `search executed` log lines still
-carry the term until step 10 drops them. The rules run after the pre-filter step and before conversion to
-metrics, and they can only read attributes that exist at that point.
+carry the term until step 10 drops them. The rules run after the pre-filter
+step and before conversion to metrics, and they can only read attributes that
+exist at that point.
 
 The collector marks what it transformed, and Dash0 does not run the rules on
 it again. For a short time after a collector starts, before it has received
@@ -909,10 +918,12 @@ the rules, it forwards telemetry unmasked and Dash0 masks it on ingest instead.
 Build the first rule in the UI, because the editor previews the result on real
 records before you save:
 
-1. In the SignalControl pipeline, open the **Transform** stage for Logs and
-   click **Add transform rule**. You can also filter the log explorer to
-   `service.name = checkout-service` and click **Transform**, which opens the
-   editor with that condition filled in.
+1. In the SignalControl pipeline, click the **Transform** stage for Logs. With
+   no transformation rule for Logs yet, the stage itself shows **Add transform
+   rule**, and a click opens the editor. Once there are rules, a click opens
+   their list, and the button there is **New rule**. You can also filter the log
+   explorer to `service.name = checkout-service` and click **Transform**, which
+   opens the editor with that condition filled in.
 2. Name it `Mask customer email in checkout logs` and set the priority to
    **Highest**.
 3. Set the condition to checkout-service log records whose body contains
@@ -1082,8 +1093,11 @@ this metric, and toward any other rule that matches them, and then never leave
 the cluster. Those lines also carry the raw search term, which step 8 masks
 only in spans, so the drop keeps it in the cluster too.
 
-**In the pipeline.** The **Convert** stage for Logs lists `Search executed`,
-and the spam filter rules list a read-only rule Dash0 created for the drop.
+**In the pipeline.** The **Convert** stage for Logs lists `Search executed`.
+Open the **Post-filter** stage for Logs to find the rule Dash0 added for the
+drop. It is listed only there, not under **Pre-filter**. It is also called
+`Search executed`, and its **From metric rule** tag links back to the metric
+rule.
 
 `dropMatched` is only allowed on a logs rule, and the rule needs a filter with
 an operator other than `is_any`, so it can never drop every log.

@@ -1,12 +1,13 @@
 # Module 2, step 7: where a spam filter drops data.
 #
-# The Edge collector checks every spam filter rule twice: in a pre-filter step,
-# on telemetry as it arrives, and in a post-filter step, after it has
-# transformed the telemetry, added dash0.operation.name and derived
-# signal-to-metrics metrics from it. Dash0 runs both steps again on what
-# reaches it, after it has parsed JSON log lines. You do not choose the step. A
-# rule drops data in the post-filter step only when it matches something added
-# after the pre-filter step.
+# The Edge collector runs the spam filter rules in two steps: a pre-filter step,
+# on telemetry as it arrives, and a post-filter step, after it has transformed
+# the telemetry, added dash0.operation.name and derived signal-to-metrics
+# metrics from it. Dash0 runs both steps again on what reaches it, after it has
+# parsed JSON log lines. You do not choose the step. A rule drops data in the
+# pre-filter step when it can. It waits for the post-filter step when it has a
+# negative condition, such as is_not, or when it matches something added after
+# the pre-filter step.
 #
 # These two rules sit next to the two in 10-spam-filters.yaml so you can
 # compare them in the SignalControl pipeline, where each rule carries a pre or
