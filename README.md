@@ -99,7 +99,9 @@ export DASH0_AUTH_TOKEN='dash0_sk_...'
 ```
 
 `verify.sh` reads `DASH0_API_URL`, so exporting it now saves passing it later.
-Use your own region: the defaults throughout this repo are `eu-west-1`.
+Copy both values from the **Endpoints** page: the cloud and region in the host
+name differ by org, for example `ingress.europe-west4.gcp.dash0.com:4317` for
+an org on Google Cloud. The defaults throughout this repo are `eu-west-1`.
 
 ### 2. Create the token secret
 
@@ -1003,10 +1005,12 @@ Expect **edge** only: the email in the checkout logs and the search term in
 the `/search` spans were masked before they left the cluster. The
 `search executed` log lines still carry the term until step 10.
 
-Second, every stored checkout log shows `*****@example.test`, both in the body
-and in the `customer_email` attribute Dash0 parses from it. Records a rule
-matched carry `dash0.transformation.applied=true`, so you can filter for what
-the rules selected.
+Second, every stored checkout log shows `*****@example.test` in the
+`customer_email` attribute. Dash0 parses the masked JSON line on ingest, so the
+stored body is only the message, such as `checkout completed`, and the fields,
+the masked address included, become attributes. Records a rule matched carry
+`dash0.transformation.applied=true`, so you can filter for what the rules
+selected.
 
 Third, priorities are an order, not a weight. `sc-gen-tag-masked-search` runs
 at Lowest, after the Medium rule has masked the query, so its condition matches
@@ -1115,8 +1119,9 @@ attribute and averages the two tiers instead.
 It also drops the pod and ReplicaSet attributes with one entity modification,
 `drop_entity` with `k8s.pod` and `k8s.replicaset`. Dash0 expands each entity to
 the resource attributes the OpenTelemetry semantic conventions give it, such as
-`k8s.pod.name`, `k8s.pod.uid` and every pod label. `k8s.deployment.name` stays,
-so each series belongs to the Deployment rather than to one pod.
+`k8s.pod.name`, `k8s.pod.uid` and every pod label. `k8s.deployment.name` stays.
+`container.id` stays too, because it belongs to the container, not to the pod,
+so each series still belongs to one container.
 
 | Rule | Priority | Merges tiers by | Pod attributes |
 | --- | --- | --- | --- |
@@ -1155,10 +1160,11 @@ Second, the pods. Restart the emitter, which replaces its pod:
 kubectl -n sc-test rollout restart deploy/metric-emitter
 ```
 
-With `24` the gauge stays at 9 series through the restart. Without it, the new
-pod would start 9 new series next to the old ones. The old pod's last value
-keeps counting toward the average until it has reported nothing for
-`staleAfter`, 100 seconds here.
+The pod attributes are gone, but the new pod brings a new `container.id`, so
+the restart still starts 9 new series. At any moment the gauge shows 9: the old
+series end with the old pod. A window that straddles the restart counts 18, and
+`verify.sh` says so. The old and new series are never averaged together,
+because `container.id` keeps them apart.
 
 Delete `24` and `spatial` takes the gauge back.
 
@@ -1396,8 +1402,8 @@ edit, not a recommended production config. Delete the ones you do not want.
 - **[manifests/24-gauge-aggregation.yaml](manifests/24-gauge-aggregation.yaml).**
   A `Dash0TimeSeriesAggregation` resource that takes the emitter's gauge over
   from `spatial`: it merges the two tiers by average instead of the default
-  last, and drops the pod and ReplicaSet attributes so a rollout continues the
-  same series.
+  last, and drops the pod and ReplicaSet attributes. `container.id` stays, so
+  a rollout still starts new series.
 
 To add them one step at a time and see each one take effect, follow
 [Guided rollout](#guided-rollout-adding-the-rules-one-step-at-a-time) rather
@@ -1512,11 +1518,11 @@ for the same two rules.
 > a few percent of residual temporal reduction from aliasing, the 16.7% above.
 
 > [!CAUTION]
-> A dropped attribute keeps its label with one arbitrary value. After dropping
-> `sc_gen.tier`, all 9 surviving series carry `sc_gen_tier="free"` while
-> aggregating both `free` and `pro`. Queries filtering `tier="free"` therefore
-> include `pro`, and `tier="pro"` returns nothing. Do not trust the value of a
-> label that survived an aggregation. Check what the rule aggregated over.
+> A dropped attribute is gone from the aggregated series. After dropping
+> `sc_gen.tier`, none of the 9 surviving series carries `sc_gen_tier`, and once
+> the raw series have stopped, a query that filters on `sc_gen_tier="free"` or
+> `"pro"` returns nothing. Update every query, dashboard and check rule that
+> filters or groups by an attribute before a rule drops it.
 
 > [!WARNING]
 > `context` in a `drop_attributes` rule must match the attribute's OTLP level.
@@ -1538,7 +1544,8 @@ for the same two rules.
 
 > [!NOTE]
 > An aggregated series is a **new** series: Dash0 tags it with
-> `dash0_metric_datapoint_interval` and `dash0_tsa_instance_id`. Raw and
+> `dash0_metric_datapoint_interval`, and a rule that drops resource attributes,
+> such as `24`, also sets `dash0_resource_type="synthetic"`. Raw and
 > aggregated variants coexist in any window that straddles the change, so a
 > plain `count()` can report double the series you expect. The script splits
 > them by that label.
