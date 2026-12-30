@@ -917,8 +917,8 @@ The collector marks what it transformed, and Dash0 does not run the rules on
 it again. For a short time after a collector starts, before it has received
 the rules, it forwards telemetry unmasked and Dash0 masks it on ingest instead.
 
-Build the first rule in the UI, because the editor previews the result on real
-records before you save:
+Build the first rule in the UI, because the editor previews the result before
+you save:
 
 1. In the SignalControl pipeline, click the **Transform** stage for Logs. With
    no transformation rule for Logs yet, the stage itself shows **Add transform
@@ -930,18 +930,37 @@ records before you save:
    **Highest**.
 3. Set the condition to checkout-service log records whose body contains
    `customer_email`.
-4. In **Input sample data**, choose **From your telemetry** and step to a
-   `checkout completed` record. The sample shows a `customer_email` attribute
-   with a crossed-out eye icon. Hover it: **Transform rules can't read this
-   attribute**. Dash0 parses that attribute out of the JSON line after
-   transformation rules run, and the Edge collector never parses it, which is
-   why this rule has to mask the body instead.
-5. In the body value, select the local part of the address, such as
-   `user1234`, and click **Mask**. The editor adds a Mask step on
-   `otel.log.body` and fills its **Pattern** from the whole body: the text
-   before your selection, then `<masked_1>`, then the text after it. That
-   pattern matches only this one record, because the SKU, totals and timestamp
-   differ on every line. Trim it to the part around the address:
+4. In **Select sample data**, choose **Import a sample**, paste this record and
+   click **Import**. The body is a line as checkout-service writes it, which is
+   what the rule sees:
+
+   ```json
+   {
+     "resource": {
+       "attributes": [
+         { "key": "service.name", "value": { "stringValue": "checkout-service" } }
+       ]
+     },
+     "logRecord": {
+       "body": {
+         "stringValue": "{\"level\":\"info\",\"message\":\"checkout completed\",\"endpoint\":\"/checkout\",\"sku\":\"sku-1004\",\"customer_email\":\"user1074@example.test\",\"cart_items\":1,\"order_total\":5.65,\"ts\":\"2026-12-30T18:03:38.236Z\"}"
+       }
+     }
+   }
+   ```
+
+   The sample shows **Matches the rule's condition**. **From your telemetry**
+   doesn't help with this rule: it lists stored records, and Dash0 has already
+   parsed those. Their body is only the message, so none of them matches the
+   condition, and the address is in a `customer_email` attribute. That
+   attribute doesn't exist yet when transformation rules run, so a rule that
+   masks it changes nothing. This is why the rule masks the body.
+5. In the `log.body` value, select the local part of the address, `user1074`,
+   and click **Mask**. The editor adds a Mask step on `otel.log.body` and fills
+   its **Pattern** from the whole body: the text before your selection, then
+   `<masked_1>`, then the text after it. That pattern matches only this one
+   record, because the SKU, totals and timestamp differ on every line. Trim it
+   to the part around the address:
 
    ```
    "customer_email":"<masked_1>@
@@ -952,9 +971,9 @@ records before you save:
    (You can also start empty: click **+ Transformation**, choose **Mask**,
    pick `otel.log.body`, and type the pattern.)
 
-   The **Output** panel shows `"customer_email":"*****@example.test"`. Step
-   through a few records with **Next**, including a `checkout failed` one, to
-   see that the trimmed pattern matches them all.
+   The **Output** panel shows `"customer_email":"*****@example.test"`. The
+   trimmed pattern names only the field around the address, so it matches
+   `checkout failed` lines too, which have fewer fields.
 6. Click **Save**.
 
 Then turn it into code. In the rule list, open the row menu and choose
@@ -966,7 +985,7 @@ not accept it as it is. Make these edits:
 | Add `apiVersion: operator.dash0.com/v1alpha1` as the first line | the download has none, and kubectl refuses a document without one |
 | Add `namespace: sc-test` under `metadata` | the operator syncs a rule only from a namespace with a `Dash0Monitoring` resource |
 | Delete `spec.labels`, if it is there | the operator's resource has no such field, and kubectl rejects the file |
-| Delete `spec.examples`, if it is there | not required, but examples are copied from your telemetry, and the file is going into Git |
+| Delete `spec.examples`, if it is there | not required, but examples hold the sample you imported, and the file is going into Git |
 | Delete `metadata.labels` and `metadata.annotations` | not required: Dash0 set them, and the operator replaces both when it syncs |
 
 Compare the result with the first rule in
