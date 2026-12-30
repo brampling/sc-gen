@@ -344,7 +344,10 @@ if want('rules'):
         # for a normal aggregation rule: those execute in the SaaS backend
         # (dash0_signal_control_environment="saas"), not at the edge collector.
         # The metrics section reads /api/time-series-aggregations instead.
-        print(f'  spam filters: {len(filters)} | signal-to-metrics: {len(d.get("signalToMetricsSettings", []))}'
+        # Rules with a typed output (step 9) are listed separately, under
+        # extendedSignalToMetricsSettings.
+        stm = len(d.get('signalToMetricsSettings', [])) + len(d.get('extendedSignalToMetricsSettings', []))
+        print(f'  spam filters: {len(filters)} | signal-to-metrics: {stm}'
               f' | edge-side aggregations: {len(d.get("timeSeriesAggregationSettings", []))}')
         if VERBOSE:
             for f in filters:
@@ -530,14 +533,28 @@ if want('module2'):
     email = collections.Counter()
     stock = searches = 0
     for lr in records:
+        # Dash0 parses the JSON line on ingest: the stored body is the
+        # message alone and the other fields become attributes. Read both
+        # shapes, in case a record was stored unparsed.
         body = lr.get('body', {}).get('stringValue', '')
-        if '"stock level"' in body:
+        a = attr_map(lr.get('attributes'))
+        try:
+            parsed = json.loads(body)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            msg = str(parsed.get('message', ''))
+            addr = parsed.get('customer_email')
+        else:
+            msg = body
+            addr = a.get('customer_email')
+        if msg == 'stock level':
             stock += 1
-        if '"search executed"' in body:
+        if msg == 'search executed':
             searches += 1
-        if 'customer_email' not in body:
+        if addr is None:
             continue
-        masked = '"customer_email":"*****@' in body
+        masked = str(addr).startswith('*****@')
         email[('masked' if masked else 'NOT masked',
                'marked' if transformed(lr) else 'unmarked')] += 1
     logs_down = WALK_ERROR if not records else None
@@ -619,8 +636,8 @@ if want('module2'):
         print(f'    {len(labels)} series (expect 9), {with_pod} with a pod attribute (expect 0),')
         print(f'    {with_tier} with sc_gen_tier (expect 0)')
         if len(labels) > 9:
-            print('    More than 9 means a rule that keeps pod attributes merged them, such as')
-            print('    spatial from 13 after a rollout, or that 24 changed inside the window.')
+            print('    More than 9 means the emitter pod was replaced inside the window, since')
+            print('    container.id is not a pod attribute and stays, or that 24 changed in it.')
 
     model = gauge_model(os.environ.get('METRIC_PROFILE', ''))
     if model is None:
@@ -900,6 +917,10 @@ if want('metrics'):
     print(f'  dataset-wide datapoints by SignalControl component (rate window {RATIO_WINDOW}):')
     for component in ('time_series_aggregation', 'filter'):
         sel = f'dash0_signal_control_component="{component}"'
+        if component == 'filter':
+            # The filter reports out once per step, pre-filter and post-filter,
+            # and in only for the pre-filter step. Unscoped, out is twice in.
+            sel += ', dash0_signal_control_mode="pre-filter"'
         c_in = scalar(f'sum(rate({{otel_metric_name="dash0.signal_control.metric_data_points_in", {sel}}}[{RATIO_WINDOW}]))')
         c_out = scalar(f'sum(rate({{otel_metric_name="dash0.signal_control.metric_data_points_out", {sel}}}[{RATIO_WINDOW}]))')
         # One expression for the ratio. Two separate requests get two evaluation
