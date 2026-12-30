@@ -1,0 +1,41 @@
+# Module 2, step 10: count log lines, then drop them.
+#
+# checkout-service writes one "search executed" line per /search call. The
+# lines say nothing a count would not, so this rule turns them into a counter
+# and sets dropMatched, which drops every line the rule matched once the metric
+# is derived. Needs operator 0.165.0 or later.
+#
+# Dash0 adds a spam filter rule for the drop that runs only in the post-filter
+# step. On the Edge collector that step comes after signal-to-metrics, so the
+# dropped lines still count toward this metric, and toward any other rule that
+# matches them, and then never leave the cluster.
+#
+# dropMatched is only allowed on a logs rule, and the rule needs a filter with
+# an operator other than is_any, so it can never drop every log.
+---
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0SignalToMetrics
+metadata:
+  name: search-executed
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Search executed
+  match:
+    signal: logs
+    filters:
+      - key: otel.log.body
+        operator: contains
+        value: search executed
+  output:
+    name: sc_test.search.executed
+    description: Count of search executed log records, which are then dropped
+    interval: 30s
+    keepResourceAttributes:
+      - operator: is_one_of
+        values:
+          - service.name
+          - service.namespace
+          - k8s.namespace.name
+  dropMatched: true

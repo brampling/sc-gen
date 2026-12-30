@@ -1,11 +1,11 @@
 # Signal-to-metrics derives metrics at the edge from 100% of signals, before
-# sampling -- so these stay accurate no matter how few traces are retained.
+# sampling, so these stay accurate no matter how few traces are retained.
 ---
 # Spans -> exponential histogram of outbound dependency latency.
 #
 # Deliberately chosen to be something RED metrics cannot give you. The RED
 # connector skips CLIENT spans outright, so how long checkout-service waits on
-# inventory-service does not exist as a RED series -- only the inbound
+# inventory-service does not exist as a RED series. Only the inbound
 # /checkout and /inventory SERVER spans do. This rule measures the call itself,
 # broken out by the peer being called and the status it returned.
 apiVersion: operator.dash0.com/v1alpha1
@@ -44,14 +44,14 @@ spec:
     keepSignalAttributes:
       # net.peer.name is the callee. This is the label that makes the metric
       # worth having: it turns one histogram into per-dependency latency.
-      # http.target is deliberately absent -- it carries the sku query
+      # http.target is deliberately absent: it carries the sku query
       # parameter, so keeping it would multiply the series count by the
       # catalogue size.
       #
       # Both semconv spellings of method and status are listed on purpose. The
       # connector copies from the raw span as it arrives at the edge, and the
       # Node agent here still emits the pre-1.0 names (http.method,
-      # http.status_code) -- Dash0 normalises them to http.request.method and
+      # http.status_code), and Dash0 normalises them to http.request.method and
       # http.response.status_code further downstream, so a rule naming only the
       # modern spelling silently keeps nothing. See the note in the README.
       - operator: is_one_of

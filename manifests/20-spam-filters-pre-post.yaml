@@ -1,0 +1,50 @@
+# Module 2, step 7: where a spam filter drops data.
+#
+# The Edge collector runs the spam filter rules in two steps: a pre-filter step,
+# on telemetry as it arrives, and a post-filter step, after it has transformed
+# the telemetry, added dash0.operation.name and derived signal-to-metrics
+# metrics from it. Dash0 runs both steps again on what reaches it, after it has
+# parsed JSON log lines. You do not choose the step. A rule drops data in the
+# pre-filter step when it can. It waits for the post-filter step when it has a
+# negative condition, such as is_not, or when it matches something added after
+# the pre-filter step.
+#
+# These two rules sit next to the two in 10-spam-filters.yaml so you can
+# compare them in the SignalControl pipeline, where each rule carries a pre or
+# a post label. The README's step 7 lists where each of the four drops.
+---
+# The same spans as drop-health-spans in 10, matched on an attribute the
+# instrumentation sends itself, so the Edge collector drops them in its
+# pre-filter step, before signal-to-metrics. drop-health-spans matches
+# dash0.operation.name, which the collector adds later, so it drops them in the
+# post-filter step. The Node agent emits the old semantic convention, so the
+# raw key is http.target, not url.path.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0SpamFilter
+metadata:
+  name: drop-health-spans-raw
+  namespace: sc-test
+spec:
+  contexts:
+    - span
+  filter:
+    - key: http.target
+      operator: is
+      value: /health
+---
+# The inventory "stock level" log lines, matched on stock_level. That field
+# exists only inside the JSON body until Dash0 parses it, and the Edge
+# collector never parses it, so the Edge collector cannot match it: the lines
+# leave the cluster, the stock level gauge in 22 is derived from them, and only
+# Dash0's post-filter step drops them.
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0SpamFilter
+metadata:
+  name: drop-stock-level-logs
+  namespace: sc-test
+spec:
+  contexts:
+    - log
+  filter:
+    - key: stock_level
+      operator: is_set

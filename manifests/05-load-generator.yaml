@@ -2,7 +2,7 @@
 # stream, and reports what it actually sent on GET /stats.
 #
 # Labelled dash0.com/enable: "false" so the operator leaves it uninstrumented.
-# That matters twice over: only checkout-service spans reach Signal Control, and
+# That matters twice over: only checkout-service spans reach SignalControl, and
 # the generator's own /stats endpoint produces no telemetry of its own.
 apiVersion: v1
 kind: ConfigMap
@@ -214,7 +214,7 @@ metadata:
   labels:
     app: load-generator
     # The load generator itself is not interesting telemetry; keep it out of
-    # instrumentation so only checkout-service spans reach Signal Control.
+    # instrumentation so only checkout-service spans reach SignalControl.
     dash0.com/enable: "false"
 spec:
   # The control panel toggles this between 0 and 1.

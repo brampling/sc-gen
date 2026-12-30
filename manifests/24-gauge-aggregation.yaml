@@ -1,0 +1,57 @@
+# Module 2, step 11: how a time series aggregation rule merges gauges.
+#
+# When a rule merges several gauge series into one, gaugeAggregation picks the
+# value: last (the default), avg, sum, min or max. The spatial rule in 13 uses
+# the default, so each merged series shows whichever tier reported last. This
+# rule averages the two tiers instead. Needs operator 0.166.0 or later.
+#
+# It also drops the pod, ReplicaSet and container attributes the collector adds
+# to the emitter's metrics, so a rollout that replaces the pod continues the
+# same series instead of starting new ones.
+#
+# Priority 1 beats spatial at 2. Only one rule applies to a datapoint, so this
+# rule takes the gauge over from spatial while it exists. Delete it and spatial
+# takes the gauge back.
+---
+apiVersion: operator.dash0.com/v1alpha1
+kind: Dash0TimeSeriesAggregation
+metadata:
+  name: gauge-average
+  namespace: sc-test
+spec:
+  enabled: true
+  display:
+    name: Gauge average across tiers and pods
+  priority: 1
+  match:
+    metricNameMatcher:
+      operator: is
+      value: sc_gen.synthetic.gauge
+  attributeModifications:
+    # The same tier drop as spatial in 13: 18 series become 9.
+    - kind: drop_attributes
+      spec:
+        context: datapoint
+        keyMatcher:
+          operator: is
+          value: sc_gen.tier
+    # One entity modification. Dash0 expands each entity to the resource
+    # attributes the OpenTelemetry semantic conventions give it: k8s.pod is
+    # k8s.pod.uid, .name, .ip, .hostname, .start_time and every pod label and
+    # annotation; k8s.replicaset is its uid, name, labels and annotations;
+    # container is container.id, which changes with every new pod, and the
+    # container's name, command and labels. The container.image.* attributes
+    # stay: they belong to a separate entity, container.image.
+    # k8s.deployment.name stays, so each series belongs to the Deployment.
+    - kind: drop_entity
+      spec:
+        entities:
+          - k8s.pod
+          - k8s.replicaset
+          - container
+  # The default is last. avg is the mean of the free and pro series.
+  gaugeAggregation: avg
+  sample:
+    interval: 10s
+    delay: 15s
+    staleAfter: 100s
