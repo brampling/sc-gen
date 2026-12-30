@@ -631,13 +631,14 @@ if want('module2'):
         print('    none')
     else:
         labels = [json.loads(k) for k in r]
-        with_pod = sum(1 for lb in labels if 'k8s_pod_name' in lb or 'k8s_pod_uid' in lb)
+        pod_keys = ('k8s_pod_name', 'k8s_pod_uid', 'container_id')
+        with_pod = sum(1 for lb in labels if any(k in lb for k in pod_keys))
         with_tier = sum(1 for lb in labels if 'sc_gen_tier' in lb)
-        print(f'    {len(labels)} series (expect 9), {with_pod} with a pod attribute (expect 0),')
+        print(f'    {len(labels)} series (expect 9), {with_pod} with a pod or container.id attribute (expect 0),')
         print(f'    {with_tier} with sc_gen_tier (expect 0)')
         if len(labels) > 9:
-            print('    More than 9 means the emitter pod was replaced inside the window, since')
-            print('    container.id is not a pod attribute and stays, or that 24 changed in it.')
+            print('    More than 9 means a rule that keeps pod attributes merged them, such as')
+            print('    spatial from 13 after a rollout, or that 24 changed inside the window.')
 
     model = gauge_model(os.environ.get('METRIC_PROFILE', ''))
     if model is None:
