@@ -82,7 +82,11 @@ organization admins can) with dataset `default`, default ingestion dataset
 `default`, all signal types, and the permission **All permissions (querying,
 ingesting and configuring)**. That is broad on purpose: the operator ingests
 telemetry, syncs rules and reads org settings with the same token, so use a
-test org and delete the token when you are done. See
+test org and delete the token when you are done. Check the permission: the
+token a new org starts with, **Auto-generated auth token**, can only ingest,
+and the dialog for a new token preselects **Ingesting** too. You can raise the
+permission of an existing token under **Permissions**, and its value stays the
+same. See
 [auth token permissions](https://dash0.com/docs/dash0/miscellaneous/glossary/auth-tokens#permissions).
 New secret tokens start with `dash0_sk_`; `auth_` is the older form.
 
@@ -234,7 +238,8 @@ pods show `2/2` because each runs the collector alongside a
 `configuration-reloader` sidecar, the same pairing as the operator's own
 OpenTelemetry agent; the edge-proxy pods run a single container. Edge-proxy
 pods that stay `0/1` usually mean a token without the **All permissions**
-permission from step 1.
+permission from step 1. The API answers such a token with a 403:
+`auth token has insufficient permissions for this operation. *:read permission is required.`
 
 That is the whole visible effect of the `Dash0SignalControl` resource: the Helm
 flag in step 3 changed nothing in the cluster, and applying six lines of YAML
