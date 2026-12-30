@@ -39,10 +39,10 @@ spec:
     # attributes the OpenTelemetry semantic conventions give it: k8s.pod is
     # k8s.pod.uid, .name, .ip, .hostname, .start_time and every pod label and
     # annotation; k8s.replicaset is its uid, name, labels and annotations;
-    # container is container.id, which changes with every new pod. The
-    # container.image.* attributes stay: they belong to a separate entity,
-    # container.image. k8s.deployment.name stays, so each series belongs to
-    # the Deployment.
+    # container is container.id, which changes with every new pod, and the
+    # container's name, command and labels. The container.image.* attributes
+    # stay: they belong to a separate entity, container.image.
+    # k8s.deployment.name stays, so each series belongs to the Deployment.
     - kind: drop_entity
       spec:
         entities:

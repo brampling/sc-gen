@@ -637,7 +637,9 @@ if want('module2'):
         print(f'    {len(labels)} series (expect 9), {with_pod} with a pod or container.id attribute (expect 0),')
         print(f'    {with_tier} with sc_gen_tier (expect 0)')
         if len(labels) > 9:
-            print('    More than 9 means a rule that keeps pod attributes merged them, such as')
+            print('    More than 9 right after 24 takes effect means the window still holds the')
+            print('    series spatial wrote, with pod attributes. Run it again 5 minutes later.')
+            print('    Later, it means a rule that keeps pod attributes merged them, such as')
             print('    spatial from 13 after a rollout, or that 24 changed inside the window.')
 
     model = gauge_model(os.environ.get('METRIC_PROFILE', ''))

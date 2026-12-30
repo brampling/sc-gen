@@ -990,7 +990,7 @@ not accept it as it is. Make these edits:
 | Add `apiVersion: operator.dash0.com/v1alpha1` as the first line | the download has none, and kubectl refuses a document without one |
 | Add `namespace: sc-test` under `metadata` | the operator syncs a rule only from a namespace with a `Dash0Monitoring` resource |
 | Delete `spec.labels`, if it is there | the operator's resource has no such field, and kubectl rejects the file |
-| Delete `spec.examples`, if it is there | not required, but examples hold the sample you imported, and the file is going into Git |
+| Delete `spec.examples`, if it is there | not required, but examples hold the samples you pinned, and the file is going into Git |
 | Delete `metadata.labels` and `metadata.annotations` | not required: Dash0 set them, and the operator replaces both when it syncs |
 
 Compare the result with the first rule in
@@ -1169,6 +1169,10 @@ Wait up to 5 minutes, then:
 ```bash
 ./verify.sh --only module2
 ```
+
+For about 5 minutes after `24` takes effect, [24] can count up to 18 series, 9
+of them with pod attributes, because its 5 minute window still holds the series
+`spatial` wrote. Run it again 5 minutes later.
 
 **What to point out.** Two things.
 
